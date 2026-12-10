@@ -141,6 +141,15 @@ describe('断る場合', () => {
     assert.equal(https.status, 200);
   });
 
+  // hono 4.13.15 までは、パスに改行の文字（%0A・%0D など）が入っていると、全部のパスに付けた middleware（http を断る・CORS）が
+  // 飛ばされ、そのまま「メニューにない」の 404 になっていた（GHSA-h7mg-cq63-vhpq）。4.13.16 から直っている
+  test('パスに改行の文字が入っていても、localhost 以外への http のリクエストは 400', async () => {
+    for (const end of ['%0A', '%0D', '%E2%80%A8', '%E2%80%A9']) {
+      const res = await worker.fetch(`http://gbf-tracker-sync.example.com/api/hello${end}`);
+      assert.equal(res.status, 400, end);
+    }
+  });
+
   test('メニューにない場所は 404', async () => {
     const res = await worker.fetch('/api/nothing');
     assert.equal(res.status, 404);
