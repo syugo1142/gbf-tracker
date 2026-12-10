@@ -7,7 +7,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
-import { logger } from 'hono/logger';
 
 // 受け取るデータの上限（128KB）。画面は素材のアイコンを送らないので、目標が多くても足りる大きさ
 const MAX_BODY = 128 * 1024;
@@ -33,8 +32,9 @@ const CODE_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 // Env は wrangler.jsonc から wrangler types で作った型（server/worker-configuration.d.ts）。DB が D1 を指す
 const app = new Hono<{ Bindings: Env }>();
 
-// 届いたリクエストをターミナルに表示する
-app.use(logger());
+// 届いたリクエストを表示する Hono の logger() は使わない
+// URL に同期コード（合言葉）が入っていて、logger() はそれをそのままログに書いてしまうため
+// 届いたリクエストは、手元では wrangler dev が表示し、公開中は Cloudflare（npx wrangler tail や Cloudflare の画面）で見られる
 
 // 暗号化されない http:// のリクエストは断る（同期コードとデータが、途中で盗み見られないようにするため）
 // https:// に転送（リダイレクト）はしない。転送しても、最初のリクエストで同期コードはもう流れてしまっているため
