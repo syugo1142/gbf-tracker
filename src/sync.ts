@@ -115,15 +115,21 @@ function setBusy(busy: boolean): void {
 }
 
 // サーバーにリクエストを送り、返事の番号（ステータスコード）と中身の JSON を返す
+// 同期コードは URL に入れず、Authorization ヘッダーで送る（URL はログや閲覧の履歴に残りやすいため）
 // サーバーにつながらないときは fetch がエラーを投げる
 async function request(
   method: 'GET' | 'PUT' | 'DELETE',
   code: string,
   body?: unknown,
 ): Promise<{ status: number; json: unknown }> {
-  const res = await fetch(`${SERVER}/api/sync/${code}`, {
+  const res = await fetch(`${SERVER}/api/sync`, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: {
+      // Bearer は、持っている人なら使える合言葉（トークン）を送るときの決まった書き方
+      Authorization: `Bearer ${code}`,
+      // データを送るときだけ、中身が JSON だと伝える
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT),
   });
