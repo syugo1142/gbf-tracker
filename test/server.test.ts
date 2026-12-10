@@ -226,19 +226,15 @@ describe('同期コードの送り方（Authorization ヘッダー）', () => {
     assert.equal(res.status, 200);
   });
 
-  // 古い形は、画面を新しい形に切り替えるまでの間だけ残す。消すときは、このテストも消す
-  test('古い形（URL に同期コードを入れる /api/sync/<同期コード>）でも、保存・取り出し・削除ができる', async () => {
+  test('URL に同期コードを入れる古い形（/api/sync/<同期コード>）は、もう受け付けない（404）', async () => {
     const code = newCode();
+    await put(code, '{"n":1}');
     const old = `/api/sync/${code}`;
-    const res = await worker.fetch(old, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"n":1}' });
-    assert.equal(res.status, 200);
-    // 古い形で送ったデータを、新しい形で取ってこられる
+    assert.equal((await worker.fetch(old)).status, 404);
+    assert.equal((await worker.fetch(old, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"n":2}' })).status, 404);
+    assert.equal((await worker.fetch(old, { method: 'DELETE' })).status, 404);
+    // データは書き換わっても消えてもいない
     assert.deepEqual(((await (await sync(code)).json()) as { data: unknown }).data, { n: 1 });
-    assert.equal((await worker.fetch(old)).status, 200);
-    assert.equal((await worker.fetch(old, { method: 'DELETE' })).status, 200);
-    assert.equal((await sync(code)).status, 404);
-    // 古い形でも、同期コードの形が違うと 400
-    assert.equal((await worker.fetch('/api/sync/short')).status, 400);
   });
 });
 

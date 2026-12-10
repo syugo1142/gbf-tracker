@@ -34,8 +34,8 @@ const CODE_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 const app = new Hono<{ Bindings: Env; Variables: { code: string } }>();
 
 // 届いたリクエストを表示する Hono の logger() は使わない
-// URL に同期コード（合言葉）が入っていて、logger() はそれをそのままログに書いてしまうため
-// 届いたリクエストは、手元では wrangler dev が表示し、公開中は Cloudflare（npx wrangler tail や Cloudflare の画面）で見られる
+// 同じこと（メソッド・パス・返事の番号）は、手元では wrangler dev が、公開中は Cloudflare（npx wrangler tail や Cloudflare の画面）が表示するため
+// （前は URL に同期コード（合言葉）を入れていて、logger() がそれをそのままログに書いてしまっていた）
 
 // 暗号化されない http:// のリクエストは断る（同期コードとデータが、途中で盗み見られないようにするため）
 // https:// に転送（リダイレクト）はしない。転送しても、最初のリクエストで同期コードはもう流れてしまっているため
@@ -51,6 +51,8 @@ app.use(async (c, next) => {
 // /api/ で始まるリクエストに、CORS の許可の返事を付ける
 // PUT・DELETE や、JSON・Authorization ヘッダーを送るときは（同期の API はすべて当たる）、
 // ブラウザが先に OPTIONS で「送ってよいか」を聞いてくる（プリフライト）。それにもここで答える
+// 同期コードを確かめる middleware（下の /api/sync）より先に登録する。後にすると、同期コードがなくて断るときの返事に許可が付かず
+// 画面が理由を読めないうえ、同期コードの付かないプリフライトまで断ってしまう
 app.use(
   '/api/*',
   cors({
@@ -138,19 +140,6 @@ app.delete('/api/sync', async (c) => {
   // meta.changes は、消した行の数。0 なら、その同期コードのデータはもともとなかった
   if (result.meta.changes === 0) return c.json({ error: 'not found' }, 404);
   return c.json({ deleted: true });
-});
-
-// 古い形（URL に同期コードを入れる /api/sync/<同期コード>）。古い画面のために、画面を新しい形に切り替えるまでの間だけ残す
-// 同期コードを URL から Authorization ヘッダーに移した、新しい形のリクエストに作り直して、上の処理に回す
-app.on(['GET', 'PUT', 'DELETE'], '/api/sync/:code', (c) => {
-  const code = c.req.param('code');
-  // 形を先に確かめる（改行などの文字が入っていると、ヘッダーに入れられないため）
-  if (!CODE_PATTERN.test(code)) return c.json({ error: 'invalid code' }, 400);
-  const url = new URL(c.req.url);
-  url.pathname = '/api/sync';
-  const headers = new Headers(c.req.raw.headers);
-  headers.set('Authorization', `Bearer ${code}`);
-  return app.fetch(new Request(url, { method: c.req.method, headers, body: c.req.raw.body }), c.env, c.executionCtx);
 });
 
 // メニューにないリクエストには 404 を返す
