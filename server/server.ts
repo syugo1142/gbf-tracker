@@ -30,7 +30,8 @@ const CODE_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 
 // Workers では、メモリの中身はリクエストのたびに消えることがある。そのため保存は D1 に行う
 // Env は wrangler.jsonc から wrangler types で作った型（server/worker-configuration.d.ts）。DB が D1 を指す
-const app = new Hono<{ Bindings: Env }>();
+// Variables は、middleware が c.set で入れ、あとの処理が c.get で取り出す値の型。code は、形を確かめたあとの同期コード
+const app = new Hono<{ Bindings: Env; Variables: { code: string } }>();
 
 // 届いたリクエストを表示する Hono の logger() は使わない
 // URL に同期コード（合言葉）が入っていて、logger() はそれをそのままログに書いてしまうため
@@ -48,32 +49,40 @@ app.use(async (c, next) => {
 });
 
 // /api/ で始まるリクエストに、CORS の許可の返事を付ける
-// PUT・DELETE や JSON を送るときは、ブラウザが先に OPTIONS で「送ってよいか」を聞いてくる（プリフライト）。それにもここで答える
+// PUT・DELETE や、JSON・Authorization ヘッダーを送るときは（同期の API はすべて当たる）、
+// ブラウザが先に OPTIONS で「送ってよいか」を聞いてくる（プリフライト）。それにもここで答える
 app.use(
   '/api/*',
   cors({
     origin: ALLOWED_ORIGINS,
     allowMethods: ['GET', 'PUT', 'DELETE'],
-    allowHeaders: ['Content-Type'],
+    // ここにないヘッダーは、ブラウザが別のオリジンに送らない。Authorization は、同期コードを送るヘッダー
+    allowHeaders: ['Content-Type', 'Authorization'],
   }),
 );
 
 app.get('/api/hello', (c) => c.json({ message: 'hello' }));
 
-// /api/sync/ で始まるリクエストは、先に同期コードの形を確かめる。形が違えば 400（リクエストの間違い）を返す
-app.use('/api/sync/:code', async (c, next) => {
-  if (!CODE_PATTERN.test(c.req.param('code'))) {
-    return c.json({ error: 'invalid code' }, 400);
-  }
+// 同期の API（/api/sync）は、先に Authorization ヘッダーから同期コードを取り出し、形を確かめる
+// 同期コードを URL に入れないのは、URL はログや閲覧の履歴に残りやすいため（Cloudflare のログでも、Authorization ヘッダーの中身は伏せられる）
+// 送り方は「Authorization: Bearer <同期コード>」。Bearer は、持っている人なら使える合言葉（トークン）を送るときの決まった書き方（RFC 6750）
+app.use('/api/sync', async (c, next) => {
+  // 「Bearer」の大文字・小文字は区別しない決まりなので、i を付ける。( ) で囲んだところ（[1]）が同期コード
+  const code = /^Bearer +(\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
+  // 同期コードがなければ 401（だれのデータか分からない）。401 には、どう送ればよいか（WWW-Authenticate）を付ける決まり
+  if (!code) return c.json({ error: 'code required' }, 401, { 'WWW-Authenticate': 'Bearer' });
+  // 形が違えば 400（リクエストの間違い）
+  if (!CODE_PATTERN.test(code)) return c.json({ error: 'invalid code' }, 400);
+  c.set('code', code);
   await next();
 });
 
 // 保存してあるデータを返す
-app.get('/api/sync/:code', async (c) => {
+app.get('/api/sync', async (c) => {
   // ? の場所に bind の値が入る。値を SQL の文に直接つなげないので、変な値が来ても SQL として実行されない（SQL インジェクション対策）
   const row = await c.env.DB
     .prepare('SELECT data, updated_at FROM sync WHERE code = ?')
-    .bind(c.req.param('code'))
+    .bind(c.get('code'))
     .first<{ data: string; updated_at: string }>();
   if (!row) return c.json({ error: 'not found' }, 404);
   // data は保存するときに JSON か確かめた文字列なので、読み直さずにそのまま返事に入れる
@@ -85,7 +94,7 @@ app.get('/api/sync/:code', async (c) => {
 
 // 送られてきたデータを保存する（前のデータは上書き）
 app.put(
-  '/api/sync/:code',
+  '/api/sync',
   // 大きすぎるデータは読む前に断る。413 は「大きすぎる」のステータスコード
   bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: 'too large' }, 413) }),
   async (c) => {
@@ -100,7 +109,7 @@ app.put(
     if (typeof data !== 'object' || data === null || Array.isArray(data)) {
       return c.json({ error: 'invalid data' }, 400);
     }
-    const code = c.req.param('code');
+    const code = c.get('code');
     // 新しい同期コードのときだけ、保存してある数を数え、上限に達していたら 503（今は受け付けられない）で断る
     // 今あるコードの上書きは、上限に達していても受け付ける
     // （同時に送られると上限を少し超えることがあるが、満杯を防ぐ目的には十分）
@@ -124,11 +133,24 @@ app.put(
 );
 
 // 保存してあるデータを消す（使う人が、自分のデータをサーバーに残したくないとき）
-app.delete('/api/sync/:code', async (c) => {
-  const result = await c.env.DB.prepare('DELETE FROM sync WHERE code = ?').bind(c.req.param('code')).run();
+app.delete('/api/sync', async (c) => {
+  const result = await c.env.DB.prepare('DELETE FROM sync WHERE code = ?').bind(c.get('code')).run();
   // meta.changes は、消した行の数。0 なら、その同期コードのデータはもともとなかった
   if (result.meta.changes === 0) return c.json({ error: 'not found' }, 404);
   return c.json({ deleted: true });
+});
+
+// 古い形（URL に同期コードを入れる /api/sync/<同期コード>）。古い画面のために、画面を新しい形に切り替えるまでの間だけ残す
+// 同期コードを URL から Authorization ヘッダーに移した、新しい形のリクエストに作り直して、上の処理に回す
+app.on(['GET', 'PUT', 'DELETE'], '/api/sync/:code', (c) => {
+  const code = c.req.param('code');
+  // 形を先に確かめる（改行などの文字が入っていると、ヘッダーに入れられないため）
+  if (!CODE_PATTERN.test(code)) return c.json({ error: 'invalid code' }, 400);
+  const url = new URL(c.req.url);
+  url.pathname = '/api/sync';
+  const headers = new Headers(c.req.raw.headers);
+  headers.set('Authorization', `Bearer ${code}`);
+  return app.fetch(new Request(url, { method: c.req.method, headers, body: c.req.raw.body }), c.env, c.executionCtx);
 });
 
 // メニューにないリクエストには 404 を返す

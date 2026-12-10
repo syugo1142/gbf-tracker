@@ -30,11 +30,12 @@ function newCode(): string {
   return randomBytes(32).toString('base64url');
 }
 
-// 同期の API に送る。/ で始まる URL は、手元のテスト用サーバー（http://127.0.0.1:番号）に送られる
+// 同期の API に送る。同期コードは URL ではなく、Authorization ヘッダーで送る（Authorization: Bearer <同期コード>）
+// / で始まる URL は、手元のテスト用サーバー（http://127.0.0.1:番号）に送られる
 // 127.0.0.1 は手元なので、http を断る仕組みには当たらない
 // init はテストで使う形（メソッド・ヘッダー・文字の本文）だけにする（Node.js の RequestInit 型は、テストの道具の型と合わないため）
 function sync(code: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) {
-  return worker.fetch(`/api/sync/${code}`, init);
+  return worker.fetch('/api/sync', { ...init, headers: { ...init?.headers, Authorization: `Bearer ${code}` } });
 }
 
 function put(code: string, body: string) {
@@ -208,6 +209,39 @@ describe('消す', () => {
   });
 });
 
+describe('同期コードの送り方（Authorization ヘッダー）', () => {
+  test('ヘッダーがない・Bearer の形でないと 401 で、送り方（WWW-Authenticate）を返す', async () => {
+    const code = newCode();
+    for (const headers of [{}, { Authorization: code }, { Authorization: `Basic ${code}` }, { Authorization: 'Bearer' }]) {
+      const res = await worker.fetch('/api/sync', { headers });
+      assert.equal(res.status, 401, JSON.stringify(headers));
+      assert.equal(res.headers.get('WWW-Authenticate'), 'Bearer');
+    }
+  });
+
+  test('Bearer は小文字でも受け付ける（大文字・小文字は区別しない決まり）', async () => {
+    const code = newCode();
+    await put(code, '{"n":1}');
+    const res = await worker.fetch('/api/sync', { headers: { Authorization: `bearer ${code}` } });
+    assert.equal(res.status, 200);
+  });
+
+  // 古い形は、画面を新しい形に切り替えるまでの間だけ残す。消すときは、このテストも消す
+  test('古い形（URL に同期コードを入れる /api/sync/<同期コード>）でも、保存・取り出し・削除ができる', async () => {
+    const code = newCode();
+    const old = `/api/sync/${code}`;
+    const res = await worker.fetch(old, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"n":1}' });
+    assert.equal(res.status, 200);
+    // 古い形で送ったデータを、新しい形で取ってこられる
+    assert.deepEqual(((await (await sync(code)).json()) as { data: unknown }).data, { n: 1 });
+    assert.equal((await worker.fetch(old)).status, 200);
+    assert.equal((await worker.fetch(old, { method: 'DELETE' })).status, 200);
+    assert.equal((await sync(code)).status, 404);
+    // 古い形でも、同期コードの形が違うと 400
+    assert.equal((await worker.fetch('/api/sync/short')).status, 400);
+  });
+});
+
 describe('CORS（呼んでよいページ）', () => {
   test('公開ページからは許可の返事が付く', async () => {
     const res = await worker.fetch('/api/hello', { headers: { Origin: 'https://syugo1142.github.io' } });
@@ -219,17 +253,26 @@ describe('CORS（呼んでよいページ）', () => {
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), null);
   });
 
-  test('PUT の前の問い合わせ（プリフライト）に、PUT してよいと答える', async () => {
-    const res = await sync(newCode(), {
+  test('同期の前の問い合わせ（プリフライト）に、PUT と Authorization ヘッダーを送ってよいと答える', async () => {
+    // プリフライトには、同期コード（Authorization ヘッダー）そのものは付かない。付けて送ってよいかを聞くだけ
+    const res = await worker.fetch('/api/sync', {
       method: 'OPTIONS',
       headers: {
         Origin: 'https://syugo1142.github.io',
         'Access-Control-Request-Method': 'PUT',
-        'Access-Control-Request-Headers': 'Content-Type',
+        'Access-Control-Request-Headers': 'Authorization, Content-Type',
       },
     });
     assert.equal(res.status, 204);
     assert.match(res.headers.get('Access-Control-Allow-Methods') ?? '', /PUT/);
+    assert.match(res.headers.get('Access-Control-Allow-Headers') ?? '', /Authorization/);
+  });
+
+  // CORS の許可が付いていない返事は、ブラウザが画面に中身を見せない。断るときにも付いていないと、画面は理由を出せない
+  test('同期コードがなくて断るとき（401）にも、許可の返事が付く', async () => {
+    const res = await worker.fetch('/api/sync', { headers: { Origin: 'https://syugo1142.github.io' } });
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://syugo1142.github.io');
   });
 });
 
