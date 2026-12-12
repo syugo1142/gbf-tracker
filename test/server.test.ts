@@ -4,16 +4,17 @@
 // D1 はテスト用にその場で作られ、手元の開発用のデータ（.wrangler フォルダ）には触らない
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createTestHarness } from 'wrangler';
 
-// テストで使う D1 の型。ここで使う機能（prepare・bind・run・first）だけを書く
+// テストで使う D1 の型。ここで使う機能（prepare・bind・run・first・all）だけを書く
 type Env = {
   DB: {
     prepare(sql: string): {
       bind(...values: unknown[]): {
         run(): Promise<unknown>;
         first<T>(column?: string): Promise<T | null>;
+        all<T>(): Promise<{ results: T[] }>;
       };
       first<T>(column?: string): Promise<T | null>;
     };
@@ -28,6 +29,18 @@ let env: Env;
 // 画面と同じ作り方（でたらめな 32 バイトを base64url にした 43 文字）で同期コードを作る
 function newCode(): string {
   return randomBytes(32).toString('base64url');
+}
+
+// D1 の code の列に入る値（同期コードのハッシュ）。サーバーとは別に、Node.js の crypto で計算する
+// サーバーの計算をそのまま使わずに書き直すのは、サーバーが間違えたときに、テストも同じように間違えないようにするため
+function keyOf(code: string): string {
+  return 'sha256:' + createHash('sha256').update(code).digest('hex');
+}
+
+// D1 の code の列の値をすべて取り出す
+async function storedKeys(): Promise<string[]> {
+  const { results } = await env.DB.prepare('SELECT code FROM sync ORDER BY code').bind().all<{ code: string }>();
+  return results.map((r) => r.code);
 }
 
 // 同期の API に送る。同期コードは URL ではなく、Authorization ヘッダーで送る（Authorization: Bearer <同期コード>）
@@ -168,7 +181,7 @@ describe('保存する数の上限（1,000 件）', () => {
       const part = codes.slice(i, i + 30);
       await env.DB
         .prepare(`INSERT INTO sync (code, data, updated_at) VALUES ${part.map(() => '(?, ?, ?)').join(', ')}`)
-        .bind(...part.flatMap((c) => [c, '{}', now]))
+        .bind(...part.flatMap((c) => [keyOf(c), '{}', now]))
         .run();
     }
     return codes;
@@ -279,8 +292,8 @@ describe('毎日の掃除（Cron Triggers）', () => {
     const old = newCode();
     const recent = newCode();
     const insert = 'INSERT INTO sync (code, data, updated_at) VALUES (?, ?, ?)';
-    await env.DB.prepare(insert).bind(old, '{}', new Date(now.getTime() - 181 * day).toISOString()).run();
-    await env.DB.prepare(insert).bind(recent, '{}', new Date(now.getTime() - 179 * day).toISOString()).run();
+    await env.DB.prepare(insert).bind(keyOf(old), '{}', new Date(now.getTime() - 181 * day).toISOString()).run();
+    await env.DB.prepare(insert).bind(keyOf(recent), '{}', new Date(now.getTime() - 179 * day).toISOString()).run();
 
     // 掃除を、決まった時刻に動いたことにして呼ぶ
     const result = await worker.scheduled({ cron: '0 18 * * *', scheduledTime: now });
@@ -288,5 +301,54 @@ describe('毎日の掃除（Cron Triggers）', () => {
 
     assert.equal((await sync(old)).status, 404);
     assert.equal((await sync(recent)).status, 200);
+  });
+});
+
+describe('同期コードをそのまま保存しない（ハッシュ）', () => {
+  test('送ると、D1 には同期コードのハッシュが入り、同期コードそのものは入らない', async () => {
+    const code = newCode();
+    await put(code, '{"n":1}');
+    assert.deepEqual(await storedKeys(), [keyOf(code)]);
+  });
+
+  // 【移す間だけ】のテスト。前の行（同期コードがそのまま入った行）をすべて移し終えて、サーバーの移す処理を消すときに、一緒に消す
+  const insert = 'INSERT INTO sync (code, data, updated_at) VALUES (?, ?, ?)';
+
+  test('【移す間だけ】前の行は、アクセスしたときにハッシュに書き換わり、データはそのまま取ってこられる', async () => {
+    const code = newCode();
+    await env.DB.prepare(insert).bind(code, '{"n":1}', '2026-12-01T00:00:00.000Z').run();
+
+    const res = await sync(code);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { data: { n: 1 }, updatedAt: '2026-12-01T00:00:00.000Z' });
+    assert.deepEqual(await storedKeys(), [keyOf(code)]);
+  });
+
+  test('【移す間だけ】前の行は、毎日の掃除でもハッシュに書き換わる', async () => {
+    const codes = [newCode(), newCode()];
+    for (const code of codes) await env.DB.prepare(insert).bind(code, '{}', new Date().toISOString()).run();
+
+    const result = await worker.scheduled({ cron: '0 18 * * *', scheduledTime: new Date() });
+    assert.equal(result.outcome, 'ok');
+    assert.deepEqual(await storedKeys(), codes.map(keyOf).sort());
+  });
+
+  test('【移す間だけ】同じ同期コードのハッシュの行がもうあれば、掃除で前の行を消し、ハッシュの行を残す', async () => {
+    const code = newCode();
+    await env.DB.prepare(insert).bind(code, '{"n":1}', new Date().toISOString()).run();
+    await env.DB.prepare(insert).bind(keyOf(code), '{"n":2}', new Date().toISOString()).run();
+
+    await worker.scheduled({ cron: '0 18 * * *', scheduledTime: new Date() });
+    assert.deepEqual(await storedKeys(), [keyOf(code)]);
+    assert.deepEqual(((await (await sync(code)).json()) as { data: unknown }).data, { n: 2 });
+  });
+
+  test('【移す間だけ】1 回の掃除で書き換えるのは 20 行まで（残りは次の日）', async () => {
+    for (let i = 0; i < 25; i++) await env.DB.prepare(insert).bind(newCode(), '{}', new Date().toISOString()).run();
+
+    await worker.scheduled({ cron: '0 18 * * *', scheduledTime: new Date() });
+    const keys = await storedKeys();
+    assert.equal(keys.filter((k) => k.startsWith('sha256:')).length, 20);
+    assert.equal(keys.length, 25);
   });
 });

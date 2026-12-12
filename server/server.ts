@@ -28,10 +28,28 @@ const ALLOWED_ORIGINS = ['https://syugo1142.github.io', 'http://localhost:5173']
 // 知られると読み書きされてしまうので、推測できない長さ（英数字と - _ だけの 32〜64 文字）に限る
 const CODE_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 
+// D1 には同期コードそのものではなく、そのハッシュを保存する（データベースが漏れても、同期コードは分からないようにするため）
+// ハッシュは、同じ入力からはいつも同じ値になり、値から元の入力には戻せない計算。届いた同期コードのハッシュを計算して行を探す
+// パスワードの保存には、わざと遅い計算（bcrypt や Argon2）を使う。人が決めるパスワードは短く、総当たりで当てられるため
+// 同期コードはでたらめな 32 バイト（256 ビット）で総当たりできないので、速い SHA-256 で十分
+// 前に保存した行（同期コードがそのまま入っている行）と見分けられるよう、先頭に「sha256:」を付ける（同期コードには : を使わない）
+const HASH_PREFIX = 'sha256:';
+
+async function hashCode(code: string): Promise<string> {
+  // crypto.subtle は、Workers とブラウザに入っている暗号の機能。結果はバイトの並びなので、16 進数の文字（64 文字）にする
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  return HASH_PREFIX + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// 1 回の掃除で、ハッシュに書き換える行の数の上限。残りは次の日に書き換える
+// 無料プランでは、1 回の呼び出しで送れる問い合わせ（サブリクエスト）の数に上限（50）があるため
+// 1 行につき SQL を 2 つ送るので、SQL 1 つずつ数えても、掃除のほかの SQL と合わせて上限に収まる数（20 × 2 + 2 = 42）にする
+const MIGRATE_PER_RUN = 20;
+
 // Workers では、メモリの中身はリクエストのたびに消えることがある。そのため保存は D1 に行う
 // Env は wrangler.jsonc から wrangler types で作った型（server/worker-configuration.d.ts）。DB が D1 を指す
-// Variables は、middleware が c.set で入れ、あとの処理が c.get で取り出す値の型。code は、形を確かめたあとの同期コード
-const app = new Hono<{ Bindings: Env; Variables: { code: string } }>();
+// Variables は、middleware が c.set で入れ、あとの処理が c.get で取り出す値の型。key は、同期コードのハッシュ（D1 の code の列に入れる値）
+const app = new Hono<{ Bindings: Env; Variables: { key: string } }>();
 
 // 届いたリクエストを表示する Hono の logger() は使わない
 // 同じこと（メソッド・パス・返事の番号）は、手元では wrangler dev が、公開中は Cloudflare（npx wrangler tail や Cloudflare の画面）が表示するため
@@ -75,7 +93,11 @@ app.use('/api/sync', async (c, next) => {
   if (!code) return c.json({ error: 'code required' }, 401, { 'WWW-Authenticate': 'Bearer' });
   // 形が違えば 400（リクエストの間違い）
   if (!CODE_PATTERN.test(code)) return c.json({ error: 'invalid code' }, 400);
-  c.set('code', code);
+  const key = await hashCode(code);
+  // 【移す間だけ】同期コードがそのまま入った前の行があれば、ここでハッシュに書き換える（すべて移し終えたら消す）
+  // OR IGNORE: ハッシュの行がもうあって書き換えられないときは、何もしない（エラーにしない）。残った前の行は、毎日の掃除で消える
+  await c.env.DB.prepare('UPDATE OR IGNORE sync SET code = ? WHERE code = ?').bind(key, code).run();
+  c.set('key', key);
   await next();
 });
 
@@ -84,7 +106,7 @@ app.get('/api/sync', async (c) => {
   // ? の場所に bind の値が入る。値を SQL の文に直接つなげないので、変な値が来ても SQL として実行されない（SQL インジェクション対策）
   const row = await c.env.DB
     .prepare('SELECT data, updated_at FROM sync WHERE code = ?')
-    .bind(c.get('code'))
+    .bind(c.get('key'))
     .first<{ data: string; updated_at: string }>();
   if (!row) return c.json({ error: 'not found' }, 404);
   // data は保存するときに JSON か確かめた文字列なので、読み直さずにそのまま返事に入れる
@@ -111,11 +133,11 @@ app.put(
     if (typeof data !== 'object' || data === null || Array.isArray(data)) {
       return c.json({ error: 'invalid data' }, 400);
     }
-    const code = c.get('code');
+    const key = c.get('key');
     // 新しい同期コードのときだけ、保存してある数を数え、上限に達していたら 503（今は受け付けられない）で断る
     // 今あるコードの上書きは、上限に達していても受け付ける
     // （同時に送られると上限を少し超えることがあるが、満杯を防ぐ目的には十分）
-    const exists = await c.env.DB.prepare('SELECT 1 FROM sync WHERE code = ?').bind(code).first();
+    const exists = await c.env.DB.prepare('SELECT 1 FROM sync WHERE code = ?').bind(key).first();
     if (!exists) {
       const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM sync').first<number>('n');
       if ((count ?? 0) >= MAX_CODES) return c.json({ error: 'full' }, 503);
@@ -128,7 +150,7 @@ app.put(
         `INSERT INTO sync (code, data, updated_at) VALUES (?, ?, ?)
          ON CONFLICT (code) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
       )
-      .bind(code, text, updatedAt)
+      .bind(key, text, updatedAt)
       .run();
     return c.json({ updatedAt });
   },
@@ -136,7 +158,7 @@ app.put(
 
 // 保存してあるデータを消す（使う人が、自分のデータをサーバーに残したくないとき）
 app.delete('/api/sync', async (c) => {
-  const result = await c.env.DB.prepare('DELETE FROM sync WHERE code = ?').bind(c.get('code')).run();
+  const result = await c.env.DB.prepare('DELETE FROM sync WHERE code = ?').bind(c.get('key')).run();
   // meta.changes は、消した行の数。0 なら、その同期コードのデータはもともとなかった
   if (result.meta.changes === 0) return c.json({ error: 'not found' }, 404);
   return c.json({ deleted: true });
@@ -162,5 +184,21 @@ export default {
     const before = new Date(controller.scheduledTime - KEEP_DAYS * 24 * 60 * 60 * 1000).toISOString();
     const result = await env.DB.prepare('DELETE FROM sync WHERE updated_at < ?').bind(before).run();
     console.log(`${before} より前に送られた同期コードを ${result.meta.changes} 件消しました`);
+
+    // 【移す間だけ】同期コードがそのまま入った前の行を、ハッシュに書き換える（アクセスのない行も移すため。すべて移し終えたら消す）
+    // LIKE の % は「何文字でもよい」。sha256: で始まらない行が、前の行
+    const { results } = await env.DB
+      .prepare(`SELECT code FROM sync WHERE code NOT LIKE '${HASH_PREFIX}%' LIMIT ?`)
+      .bind(MIGRATE_PER_RUN)
+      .all<{ code: string }>();
+    const update = env.DB.prepare('UPDATE OR IGNORE sync SET code = ? WHERE code = ?');
+    const remove = env.DB.prepare('DELETE FROM sync WHERE code = ?');
+    for (const { code } of results) {
+      // 書き換えられなかった（ハッシュの行がもうある）ときは、前の行のほうが古いので消す
+      // batch は、渡した SQL を順に、まとめて 1 回で D1 に送る
+      await env.DB.batch([update.bind(await hashCode(code), code), remove.bind(code)]);
+    }
+    // 同期コードそのものはログに出さず、数だけ出す
+    console.log(`同期コードがそのまま入った行を ${results.length} 件、ハッシュに書き換えました`);
   },
 } satisfies ExportedHandler<Env>;
