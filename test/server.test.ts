@@ -51,8 +51,16 @@ function sync(code: string, init?: { method?: string; headers?: Record<string, s
   return worker.fetch('/api/sync', { ...init, headers: { ...init?.headers, Authorization: `Bearer ${code}` } });
 }
 
-function put(code: string, body: string) {
-  return sync(code, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
+// 送る（PUT）。版の条件（If-Match・If-None-Match）は headers で付ける
+function put(code: string, body: string, headers: Record<string, string> = {}) {
+  return sync(code, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body });
+}
+
+// 今の版を確かめてから送る（画面で、上書きしてよいと答えたときと同じ送り方）
+// データがあれば If-Match に今の版（ETag）を、なければ If-None-Match: * を付ける
+async function save(code: string, body: string) {
+  const etag = (await sync(code)).headers.get('ETag');
+  return put(code, body, etag ? { 'If-Match': etag } : { 'If-None-Match': '*' });
 }
 
 // すべてのテストの前に1回だけ: サーバーを起動し、D1 に表を作る（server/migrations の SQL を当てる）
@@ -77,7 +85,7 @@ describe('保存と取り出し', () => {
     const code = newCode();
     const data = { goals: [{ name: '十天衆' }], owned: { 'ダマスカス骸晶': 3 } };
 
-    const res = await put(code, JSON.stringify(data));
+    const res = await save(code, JSON.stringify(data));
     assert.equal(res.status, 200);
     const { updatedAt } = (await res.json()) as { updatedAt: string };
 
@@ -88,8 +96,8 @@ describe('保存と取り出し', () => {
 
   test('同じ同期コードで送り直すと、上書きされる', async () => {
     const code = newCode();
-    await put(code, '{"n":1}');
-    await put(code, '{"n":2}');
+    await save(code, '{"n":1}');
+    await save(code, '{"n":2}');
 
     const res = await sync(code);
     const got = (await res.json()) as { data: unknown };
@@ -104,7 +112,7 @@ describe('保存と取り出し', () => {
   test('SQL のような文字が入っていても、ただの文字として保存される（SQL インジェクション対策）', async () => {
     const code = newCode();
     const data = { memo: "'); DROP TABLE sync; --" };
-    await put(code, JSON.stringify(data));
+    await save(code, JSON.stringify(data));
 
     const res = await sync(code);
     const got = (await res.json()) as { data: unknown };
@@ -144,7 +152,7 @@ describe('断る場合', () => {
     const head = '{"big":"';
     const tail = '"}';
     const body = head + 'a'.repeat(128 * 1024 - head.length - tail.length) + tail;
-    const res = await put(newCode(), body);
+    const res = await save(newCode(), body);
     assert.equal(res.status, 200);
   });
 
@@ -189,19 +197,19 @@ describe('保存する数の上限（1,000 件）', () => {
 
   test('1,000 件あると、新しい同期コードは 503 で断る', async () => {
     await fill(1000);
-    const res = await put(newCode(), '{}');
+    const res = await save(newCode(), '{}');
     assert.equal(res.status, 503);
   });
 
   test('1,000 件あっても、今ある同期コードの上書きは受け付ける', async () => {
     const [code] = await fill(1000);
-    const res = await put(code, '{"n":1}');
+    const res = await save(code, '{"n":1}');
     assert.equal(res.status, 200);
   });
 
   test('999 件なら、新しい同期コードも受け付ける', async () => {
     await fill(999);
-    const res = await put(newCode(), '{}');
+    const res = await save(newCode(), '{}');
     assert.equal(res.status, 200);
   });
 });
@@ -209,7 +217,7 @@ describe('保存する数の上限（1,000 件）', () => {
 describe('消す', () => {
   test('消すと 200、そのあと取ってくると 404', async () => {
     const code = newCode();
-    await put(code, '{}');
+    await save(code, '{}');
 
     const res = await sync(code, { method: 'DELETE' });
     assert.equal(res.status, 200);
@@ -234,14 +242,14 @@ describe('同期コードの送り方（Authorization ヘッダー）', () => {
 
   test('Bearer は小文字でも受け付ける（大文字・小文字は区別しない決まり）', async () => {
     const code = newCode();
-    await put(code, '{"n":1}');
+    await save(code, '{"n":1}');
     const res = await worker.fetch('/api/sync', { headers: { Authorization: `bearer ${code}` } });
     assert.equal(res.status, 200);
   });
 
   test('URL に同期コードを入れる古い形（/api/sync/<同期コード>）は、もう受け付けない（404）', async () => {
     const code = newCode();
-    await put(code, '{"n":1}');
+    await save(code, '{"n":1}');
     const old = `/api/sync/${code}`;
     assert.equal((await worker.fetch(old)).status, 404);
     assert.equal((await worker.fetch(old, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"n":2}' })).status, 404);
@@ -262,19 +270,29 @@ describe('CORS（呼んでよいページ）', () => {
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), null);
   });
 
-  test('同期の前の問い合わせ（プリフライト）に、PUT と Authorization ヘッダーを送ってよいと答える', async () => {
+  test('同期の前の問い合わせ（プリフライト）に、PUT と Authorization・If-Match・If-None-Match ヘッダーを送ってよいと答える', async () => {
     // プリフライトには、同期コード（Authorization ヘッダー）そのものは付かない。付けて送ってよいかを聞くだけ
     const res = await worker.fetch('/api/sync', {
       method: 'OPTIONS',
       headers: {
         Origin: 'https://syugo1142.github.io',
         'Access-Control-Request-Method': 'PUT',
-        'Access-Control-Request-Headers': 'Authorization, Content-Type',
+        'Access-Control-Request-Headers': 'Authorization, Content-Type, If-Match',
       },
     });
     assert.equal(res.status, 204);
     assert.match(res.headers.get('Access-Control-Allow-Methods') ?? '', /PUT/);
     assert.match(res.headers.get('Access-Control-Allow-Headers') ?? '', /Authorization/);
+    assert.match(res.headers.get('Access-Control-Allow-Headers') ?? '', /If-Match/);
+    assert.match(res.headers.get('Access-Control-Allow-Headers') ?? '', /If-None-Match/);
+  });
+
+  // ETag は、許可しないと別のオリジンの画面から読めないヘッダー
+  test('画面が版（ETag）を読めるよう、ETag を見せてよいと返す', async () => {
+    const code = newCode();
+    await save(code, '{}');
+    const res = await sync(code, { headers: { Origin: 'https://syugo1142.github.io' } });
+    assert.match(res.headers.get('Access-Control-Expose-Headers') ?? '', /ETag/);
   });
 
   // CORS の許可が付いていない返事は、ブラウザが画面に中身を見せない。断るときにも付いていないと、画面は理由を出せない
@@ -307,7 +325,7 @@ describe('毎日の掃除（Cron Triggers）', () => {
 describe('同期コードをそのまま保存しない（ハッシュ）', () => {
   test('送ると、D1 には同期コードのハッシュが入り、同期コードそのものは入らない', async () => {
     const code = newCode();
-    await put(code, '{"n":1}');
+    await save(code, '{"n":1}');
     assert.deepEqual(await storedKeys(), [keyOf(code)]);
   });
 
@@ -350,5 +368,114 @@ describe('同期コードをそのまま保存しない（ハッシュ）', () =
     const keys = await storedKeys();
     assert.equal(keys.filter((k) => k.startsWith('sha256:')).length, 20);
     assert.equal(keys.length, 25);
+  });
+});
+
+describe('競合を見つける（版の条件）', () => {
+  // 返事の中身（JSON）を読む。res の型は、使う機能（json）だけを書く（テストの道具の Response の型は、Node.js のものと合わないため）
+  async function body(res: { json(): Promise<unknown> }): Promise<{ updatedAt?: string; data?: unknown }> {
+    return (await res.json()) as { updatedAt?: string; data?: unknown };
+  }
+
+  test('GET と PUT の返事に、版（ETag。保存した日時を " で囲んだもの）が付き、ブラウザに覚えさせない', async () => {
+    const code = newCode();
+    const res = await save(code, '{"n":1}');
+    const { updatedAt } = await body(res);
+    assert.equal(res.headers.get('ETag'), `"${updatedAt}"`);
+
+    const got = await sync(code);
+    assert.equal(got.headers.get('ETag'), `"${updatedAt}"`);
+    assert.equal(got.headers.get('Cache-Control'), 'no-store');
+  });
+
+  test('If-Match が今の版なら上書きでき、版が変わる', async () => {
+    const code = newCode();
+    const first = (await save(code, '{"n":1}')).headers.get('ETag') ?? '';
+    const res = await put(code, '{"n":2}', { 'If-Match': first });
+    assert.equal(res.status, 200);
+    assert.notEqual(res.headers.get('ETag'), first);
+    assert.deepEqual((await body(await sync(code))).data, { n: 2 });
+  });
+
+  test('If-Match が古い版なら 412 で上書きせず、今の版を返す', async () => {
+    const code = newCode();
+    const old = (await save(code, '{"n":1}')).headers.get('ETag') ?? '';
+    // ほかの端末が、先に送った
+    const other = await save(code, '{"n":2}');
+    const { updatedAt } = await body(other);
+
+    const res = await put(code, '{"n":3}', { 'If-Match': old });
+    assert.equal(res.status, 412);
+    assert.equal((await body(res)).updatedAt, updatedAt);
+    assert.equal(res.headers.get('ETag'), other.headers.get('ETag'));
+    assert.deepEqual((await body(await sync(code))).data, { n: 2 });
+  });
+
+  test('データがないときに If-Match を付けると 412 で、版は返さない', async () => {
+    const res = await put(newCode(), '{}', { 'If-Match': '"2026-12-01T00:00:00.000Z"' });
+    assert.equal(res.status, 412);
+    assert.equal(res.headers.get('ETag'), null);
+    assert.equal((await body(res)).updatedAt, undefined);
+  });
+
+  test('If-Match の版が日時の形でなければ、どの版とも合わないので 412', async () => {
+    const code = newCode();
+    await save(code, '{"n":1}');
+    const res = await put(code, '{"n":2}', { 'If-Match': '"abc"' });
+    assert.equal(res.status, 412);
+  });
+
+  test('If-None-Match: * は、データがなければ作り、あれば 412 で上書きしない', async () => {
+    const code = newCode();
+    assert.equal((await put(code, '{"n":1}', { 'If-None-Match': '*' })).status, 200);
+    const res = await put(code, '{"n":2}', { 'If-None-Match': '*' });
+    assert.equal(res.status, 412);
+    assert.ok((await body(res)).updatedAt);
+    assert.deepEqual((await body(await sync(code))).data, { n: 1 });
+  });
+
+  // 版を確かめる SELECT と、書き換える UPDATE を別々に送る作りだと、両方とも保存されてしまう
+  test('同じ版から同時に 2 つ送ると、片方だけが保存され、もう片方は 412', async () => {
+    const code = newCode();
+    const etag = (await save(code, '{"n":0}')).headers.get('ETag') ?? '';
+    const results = await Promise.all([
+      put(code, '{"n":1}', { 'If-Match': etag }),
+      put(code, '{"n":2}', { 'If-Match': etag }),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 412]);
+  });
+
+  test('上書きすると、版は必ず前より後の日時になる（同じミリ秒に続けて送っても、版が変わる）', async () => {
+    const code = newCode();
+    // 今より後の日時の版を入れておき、今の時刻で保存すると版が戻ってしまう状況を作る
+    const future = '2099-01-01T00:00:00.000Z';
+    await env.DB.prepare('INSERT INTO sync (code, data, updated_at) VALUES (?, ?, ?)').bind(keyOf(code), '{}', future).run();
+    const res = await put(code, '{"n":1}', { 'If-Match': `"${future}"` });
+    assert.equal(res.status, 200);
+    assert.equal((await body(res)).updatedAt, '2099-01-01T00:00:00.001Z');
+  });
+
+  test('形の違う条件は 400（" で囲んでいない・* 以外の If-None-Match・両方を付ける）', async () => {
+    const code = newCode();
+    await save(code, '{}');
+    const etag = (await sync(code)).headers.get('ETag') ?? '';
+    const cases: Record<string, string>[] = [
+      { 'If-Match': etag.slice(1, -1) },
+      { 'If-Match': '*' },
+      { 'If-None-Match': etag },
+      { 'If-Match': etag, 'If-None-Match': '*' },
+    ];
+    for (const headers of cases) {
+      assert.equal((await put(code, '{}', headers)).status, 400, JSON.stringify(headers));
+    }
+  });
+
+  test('【古い画面のため】条件のない PUT も、前と同じように上書きする', async () => {
+    const code = newCode();
+    await save(code, '{"n":1}');
+    const res = await put(code, '{"n":2}');
+    assert.equal(res.status, 200);
+    assert.ok(res.headers.get('ETag'));
+    assert.deepEqual((await body(await sync(code))).data, { n: 2 });
   });
 });

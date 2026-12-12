@@ -5,6 +5,7 @@
 // main に push すると、GitHub Actions（.github/workflows/deploy-server.yml）が型チェックとテストのあとに Cloudflare Workers にデプロイする
 // 手元からは npm run deploy で同じことができる
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 
@@ -46,10 +47,34 @@ async function hashCode(code: string): Promise<string> {
 // 1 行につき batch を 1 回送り（batch は中の SQL がいくつでも 1 回と数える）、掃除のほかの問い合わせ 2 回と合わせて 22 回にする
 const MIGRATE_PER_RUN = 20;
 
+// ---------- 競合を見つける（楽観的ロック） ----------
+// 2台の端末が同じデータを別々に書き換えて送ると、あとから送ったほうが、先に送られたデータを黙って消してしまう（ロストアップデート）
+// そこで端末は、最後に取ってきた・送ったときのデータの「版」を一緒に送り、サーバーは今の版と同じときだけ上書きする
+// 「ほかの端末とぶつかることは少ない」と考えて、先に場所を押さえる（ロック）のではなく、送ってきたときに確かめるので「楽観的」と呼ぶ
+// HTTP の決まり（RFC 9110 の条件付きリクエスト）に合わせる:
+// - 版は ETag というヘッダーで返す。ここでは、保存した日時（updated_at）を " で囲んだもの（例: "2026-12-12T14:58:34.012Z"）
+// - 送るときに、If-Match: <ETag>（この版のときだけ上書きして）か、If-None-Match: *（まだデータがないときだけ作って）を付ける
+// - 条件に合わなければ 412（Precondition Failed。前提の条件が満たされない）で断り、今の版を返す
+//   端末は、上書きしてよいかを使う人に聞いてから、返ってきた版を付けて送り直す
+function etagOf(updatedAt: string): string {
+  return `"${updatedAt}"`;
+}
+
+// 保存する日時の形（toISOString の形）。If-Match の版がこの形でなければ、どの版とも合わない
+const TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+// 新しく保存する日時。上書きするときは、版が必ず変わるように、前の版より後にする
+// （同じミリ秒に続けて送られると、日時が同じになり、版が変わらなくなるため）
+function nextUpdatedAt(previous?: string): string {
+  const now = Date.now();
+  return new Date(previous === undefined ? now : Math.max(now, Date.parse(previous) + 1)).toISOString();
+}
+
 // Workers では、メモリの中身はリクエストのたびに消えることがある。そのため保存は D1 に行う
 // Env は wrangler.jsonc から wrangler types で作った型（server/worker-configuration.d.ts）。DB が D1 を指す
 // Variables は、middleware が c.set で入れ、あとの処理が c.get で取り出す値の型。key は、同期コードのハッシュ（D1 の code の列に入れる値）
-const app = new Hono<{ Bindings: Env; Variables: { key: string } }>();
+type AppEnv = { Bindings: Env; Variables: { key: string } };
+const app = new Hono<AppEnv>();
 
 // 届いたリクエストを表示する Hono の logger() は使わない
 // 同じこと（メソッド・パス・返事の番号）は、手元では wrangler dev が、公開中は Cloudflare（npx wrangler tail や Cloudflare の画面）が表示するため
@@ -76,8 +101,10 @@ app.use(
   cors({
     origin: ALLOWED_ORIGINS,
     allowMethods: ['GET', 'PUT', 'DELETE'],
-    // ここにないヘッダーは、ブラウザが別のオリジンに送らない。Authorization は、同期コードを送るヘッダー
-    allowHeaders: ['Content-Type', 'Authorization'],
+    // ここにないヘッダーは、ブラウザが別のオリジンに送らない。Authorization は同期コード、If-Match・If-None-Match は版の条件を送るヘッダー
+    allowHeaders: ['Content-Type', 'Authorization', 'If-Match', 'If-None-Match'],
+    // ここにない返事のヘッダーは、別のオリジンの画面から読めない（Content-Type などの決まったものを除く）。ETag は版を返すヘッダー
+    exposeHeaders: ['ETag'],
   }),
 );
 
@@ -99,6 +126,9 @@ app.use('/api/sync', async (c, next) => {
   await c.env.DB.prepare('UPDATE OR IGNORE sync SET code = ? WHERE code = ?').bind(key, code).run();
   c.set('key', key);
   await next();
+  // 同期の返事は、ブラウザに覚えさせない（no-store）。だれかのデータが端末に残らないようにし、
+  // ETag を付けた返事を、ブラウザが版の確かめ（If-None-Match）に使い回さないようにするため
+  c.header('Cache-Control', 'no-store');
 });
 
 // 保存してあるデータを返す
@@ -113,10 +143,26 @@ app.get('/api/sync', async (c) => {
   // （大きな JSON を読み直すと計算に時間がかかり、無料枠の上限 10 ミリ秒を超えるおそれがあるため）
   return c.body(`{"data":${row.data},"updatedAt":${JSON.stringify(row.updated_at)}}`, 200, {
     'Content-Type': 'application/json; charset=UTF-8',
+    ETag: etagOf(row.updated_at),
   });
 });
 
-// 送られてきたデータを保存する（前のデータは上書き）
+// 保存できたときの返事。新しい版を、ETag と updatedAt（画面に日時を出すため）で返す
+function saved(c: Context<AppEnv>, updatedAt: string): Response {
+  return c.json({ updatedAt }, 200, { ETag: etagOf(updatedAt) });
+}
+
+// 版の条件に合わなかったときの返事（412）。データがあれば、今の版を返す（端末が、上書きしてよいか聞いてから送り直せるように）
+async function preconditionFailed(c: Context<AppEnv>): Promise<Response> {
+  const row = await c.env.DB
+    .prepare('SELECT updated_at FROM sync WHERE code = ?')
+    .bind(c.get('key'))
+    .first<{ updated_at: string }>();
+  if (!row) return c.json({ error: 'precondition failed' }, 412);
+  return c.json({ error: 'precondition failed', updatedAt: row.updated_at }, 412, { ETag: etagOf(row.updated_at) });
+}
+
+// 送られてきたデータを保存する。版の条件（If-Match か If-None-Match）に合うときだけ（上の「競合を見つける」）
 app.put(
   '/api/sync',
   // 大きすぎるデータは読む前に断る。413 は「大きすぎる」のステータスコード
@@ -134,6 +180,49 @@ app.put(
       return c.json({ error: 'invalid data' }, 400);
     }
     const key = c.get('key');
+    const ifMatch = c.req.header('If-Match');
+    const ifNoneMatch = c.req.header('If-None-Match');
+    if (ifMatch !== undefined && ifNoneMatch !== undefined) {
+      return c.json({ error: 'use only one of If-Match and If-None-Match' }, 400);
+    }
+
+    // If-Match: 端末が知っている版のときだけ上書きする
+    if (ifMatch !== undefined) {
+      // " で囲んだ版 1 つだけを受け付ける（* や、いくつも並べる書き方は、この画面では使わないので受け付けない）
+      const base = /^"(.*)"$/.exec(ifMatch.trim())?.[1];
+      if (base === undefined) return c.json({ error: 'invalid If-Match' }, 400);
+      if (!TIME_PATTERN.test(base)) return preconditionFailed(c);
+      const updatedAt = nextUpdatedAt(base);
+      // 版を比べることと書き換えることを、1 つの SQL で行う（WHERE に今の版を入れる）
+      // SELECT で版を確かめてから UPDATE すると、その間にほかの端末が書き換えたときに見落とすため
+      const result = await c.env.DB
+        .prepare('UPDATE sync SET data = ?, updated_at = ? WHERE code = ? AND updated_at = ?')
+        .bind(text, updatedAt, key, base)
+        .run();
+      // 書き換えた行がなければ、版が違うか、データがない
+      if (result.meta.changes === 0) return preconditionFailed(c);
+      return saved(c, updatedAt);
+    }
+
+    // If-None-Match: * は、まだデータがないときだけ作る（この端末が、サーバーの版をまだ知らないとき）
+    if (ifNoneMatch !== undefined) {
+      if (ifNoneMatch.trim() !== '*') return c.json({ error: 'invalid If-None-Match' }, 400);
+      if (await c.env.DB.prepare('SELECT 1 FROM sync WHERE code = ?').bind(key).first()) return preconditionFailed(c);
+      // 新しい同期コードなので、保存してある数を数え、上限に達していたら 503（今は受け付けられない）で断る
+      const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM sync').first<number>('n');
+      if ((count ?? 0) >= MAX_CODES) return c.json({ error: 'full' }, 503);
+      const updatedAt = nextUpdatedAt();
+      // ON CONFLICT ... DO NOTHING: 確かめたあとに、ほかの端末が同じ同期コードで作っていたら、何もしない
+      const result = await c.env.DB
+        .prepare('INSERT INTO sync (code, data, updated_at) VALUES (?, ?, ?) ON CONFLICT (code) DO NOTHING')
+        .bind(key, text, updatedAt)
+        .run();
+      if (result.meta.changes === 0) return preconditionFailed(c);
+      return saved(c, updatedAt);
+    }
+
+    // 【古い画面のため】版の条件のない PUT は、前と同じように上書きする（条件を付けない、前の画面を開いたままの端末のため）
+    // 画面が条件を付けるようになり、前の画面がブラウザから消えたら、428（Precondition Required。条件を付けて）で断るようにする
     // 新しい同期コードのときだけ、保存してある数を数え、上限に達していたら 503（今は受け付けられない）で断る
     // 今あるコードの上書きは、上限に達していても受け付ける
     // （同時に送られると上限を少し超えることがあるが、満杯を防ぐ目的には十分）
@@ -142,7 +231,7 @@ app.put(
       const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM sync').first<number>('n');
       if ((count ?? 0) >= MAX_CODES) return c.json({ error: 'full' }, 503);
     }
-    const updatedAt = new Date().toISOString();
+    const updatedAt = nextUpdatedAt();
     // その同期コードの行がなければ足し（INSERT）、あれば中身を書き換える（ON CONFLICT ... DO UPDATE）
     // excluded は「足そうとした行」を指す
     await c.env.DB
@@ -152,11 +241,12 @@ app.put(
       )
       .bind(key, text, updatedAt)
       .run();
-    return c.json({ updatedAt });
+    return saved(c, updatedAt);
   },
 );
 
 // 保存してあるデータを消す（使う人が、自分のデータをサーバーに残したくないとき）
+// 消すときは版を確かめない。サーバーのデータを消しても、それぞれの端末のデータは残るため
 app.delete('/api/sync', async (c) => {
   const result = await c.env.DB.prepare('DELETE FROM sync WHERE code = ?').bind(c.get('key')).run();
   // meta.changes は、消した行の数。0 なら、その同期コードのデータはもともとなかった
