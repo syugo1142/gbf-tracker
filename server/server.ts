@@ -56,6 +56,7 @@ const MIGRATE_PER_RUN = 20;
 // - 送るときに、If-Match: <ETag>（この版のときだけ上書きして）か、If-None-Match: *（まだデータがないときだけ作って）を付ける
 // - 条件に合わなければ 412（Precondition Failed。前提の条件が満たされない）で断り、今の版を返す
 //   端末は、上書きしてよいかを使う人に聞いてから、返ってきた版を付けて送り直す
+// - どちらの条件も付けずに送ってきたら、428（Precondition Required。条件を付けて送って）で断る
 function etagOf(updatedAt: string): string {
   return `"${updatedAt}"`;
 }
@@ -193,6 +194,7 @@ app.put(
       if (base === undefined) return c.json({ error: 'invalid If-Match' }, 400);
       if (!TIME_PATTERN.test(base)) return preconditionFailed(c);
       const updatedAt = nextUpdatedAt(base);
+      // 今あるデータの上書きなので、保存する数の上限（MAX_CODES）は数えない（上限に達していても受け付ける）
       // 版を比べることと書き換えることを、1 つの SQL で行う（WHERE に今の版を入れる）
       // SELECT で版を確かめてから UPDATE すると、その間にほかの端末が書き換えたときに見落とすため
       const result = await c.env.DB
@@ -209,6 +211,7 @@ app.put(
       if (ifNoneMatch.trim() !== '*') return c.json({ error: 'invalid If-None-Match' }, 400);
       if (await c.env.DB.prepare('SELECT 1 FROM sync WHERE code = ?').bind(key).first()) return preconditionFailed(c);
       // 新しい同期コードなので、保存してある数を数え、上限に達していたら 503（今は受け付けられない）で断る
+      // （同時に送られると上限を少し超えることがあるが、満杯を防ぐ目的には十分）
       const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM sync').first<number>('n');
       if ((count ?? 0) >= MAX_CODES) return c.json({ error: 'full' }, 503);
       const updatedAt = nextUpdatedAt();
@@ -221,27 +224,9 @@ app.put(
       return saved(c, updatedAt);
     }
 
-    // 【古い画面のため】版の条件のない PUT は、前と同じように上書きする（条件を付けない、前の画面を開いたままの端末のため）
-    // 画面が条件を付けるようになり、前の画面がブラウザから消えたら、428（Precondition Required。条件を付けて）で断るようにする
-    // 新しい同期コードのときだけ、保存してある数を数え、上限に達していたら 503（今は受け付けられない）で断る
-    // 今あるコードの上書きは、上限に達していても受け付ける
-    // （同時に送られると上限を少し超えることがあるが、満杯を防ぐ目的には十分）
-    const exists = await c.env.DB.prepare('SELECT 1 FROM sync WHERE code = ?').bind(key).first();
-    if (!exists) {
-      const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM sync').first<number>('n');
-      if ((count ?? 0) >= MAX_CODES) return c.json({ error: 'full' }, 503);
-    }
-    const updatedAt = nextUpdatedAt();
-    // その同期コードの行がなければ足し（INSERT）、あれば中身を書き換える（ON CONFLICT ... DO UPDATE）
-    // excluded は「足そうとした行」を指す
-    await c.env.DB
-      .prepare(
-        `INSERT INTO sync (code, data, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT (code) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-      )
-      .bind(key, text, updatedAt)
-      .run();
-    return saved(c, updatedAt);
+    // 版の条件がなければ 428（Precondition Required。条件を付けて送って）で断る（RFC 6585）
+    // 条件のない上書きを受け付けると、ほかの端末から送られたデータを、黙って消してしまうため
+    return c.json({ error: 'precondition required' }, 428);
   },
 );
 

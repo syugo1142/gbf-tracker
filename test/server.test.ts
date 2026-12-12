@@ -470,12 +470,11 @@ describe('競合を見つける（版の条件）', () => {
     }
   });
 
-  test('【古い画面のため】条件のない PUT も、前と同じように上書きする', async () => {
+  test('版の条件のない PUT は 428 で、保存しない', async () => {
     const code = newCode();
     await save(code, '{"n":1}');
-    const res = await put(code, '{"n":2}');
-    assert.equal(res.status, 200);
-    assert.ok(res.headers.get('ETag'));
-    assert.deepEqual((await body(await sync(code))).data, { n: 2 });
+    assert.equal((await put(code, '{"n":2}')).status, 428);
+    assert.equal((await put(newCode(), '{"n":1}')).status, 428);
+    assert.deepEqual((await body(await sync(code))).data, { n: 1 });
   });
 });
