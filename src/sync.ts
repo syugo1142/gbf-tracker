@@ -11,6 +11,9 @@ const SERVER = import.meta.env.DEV ? 'http://localhost:3000' : 'https://gbf-trac
 
 // 同期コードはデータとは別のキーに置く（バックアップの JSON に入れたり、ほかの端末に送ったりしないため）
 const CODE_KEY = 'gbf-tools-sync';
+// この端末が最後に取ってきた・送ったときの、サーバーのデータの版（ETag）。同期コードと組にして置く
+// 送るときにこの版を付け、サーバーのデータがそのあと変わっていたら（ほかの端末から送られていたら）、サーバーが 412 で断る
+const VERSION_KEY = 'gbf-tools-sync-version';
 // サーバーと同じきまり。英数字と - _ だけの 32〜64 文字
 const CODE_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 // サーバーが返事をしないときに、待つのをやめるまでの時間（ミリ秒）
@@ -60,6 +63,27 @@ function saveCode(code: string): void {
     localStorage.setItem(CODE_KEY, code);
   } catch {
     // 覚えられなくても、欄に入っている間は使えるので何もしない
+  }
+}
+
+// 覚えている版を読む。同期コードが違えば（ほかの同期コードを貼り付けたあとなら）、版を知らないことにする
+function loadVersion(code: string): string | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(VERSION_KEY) ?? 'null') as { code?: unknown; etag?: unknown } | null;
+    if (saved?.code === code && typeof saved.etag === 'string') return saved.etag;
+  } catch {
+    // 読めなければ、版を知らないことにする（送るときに、上書きしてよいか聞くだけで済む）
+  }
+  return null;
+}
+
+// 版を覚える。null なら忘れる（サーバーにデータがないと分かったとき）
+function saveVersion(code: string, etag: string | null): void {
+  try {
+    if (etag) localStorage.setItem(VERSION_KEY, JSON.stringify({ code, etag }));
+    else localStorage.removeItem(VERSION_KEY);
+  } catch {
+    // 覚えられなくても、次に送るときに上書きしてよいか聞くだけなので、何もしない
   }
 }
 
@@ -114,14 +138,16 @@ function setBusy(busy: boolean): void {
   }
 }
 
-// サーバーにリクエストを送り、返事の番号（ステータスコード）と中身の JSON を返す
+// サーバーにリクエストを送り、返事の番号（ステータスコード）と中身の JSON と、データの版（ETag）を返す
 // 同期コードは URL に入れず、Authorization ヘッダーで送る（URL はログや閲覧の履歴に残りやすいため）
+// headers は、ほかに付けるヘッダー（送るときの版の条件）
 // サーバーにつながらないときは fetch がエラーを投げる
 async function request(
   method: 'GET' | 'PUT' | 'DELETE',
   code: string,
   body?: unknown,
-): Promise<{ status: number; json: unknown }> {
+  headers: Record<string, string> = {},
+): Promise<{ status: number; json: unknown; etag: string | null }> {
   const res = await fetch(`${SERVER}/api/sync`, {
     method,
     headers: {
@@ -129,13 +155,32 @@ async function request(
       Authorization: `Bearer ${code}`,
       // データを送るときだけ、中身が JSON だと伝える
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT),
   });
   // 中身が JSON でないときは null にする
   const json: unknown = await res.json().catch(() => null);
-  return { status: res.status, json };
+  return { status: res.status, json, etag: res.headers.get('ETag') };
+}
+
+// 送るときに付ける、版の条件
+// 版を知っていれば「この版のときだけ上書きして」（If-Match）、知らなければ「まだデータがないときだけ作って」（If-None-Match: *）
+function versionCondition(etag: string | null): Record<string, string> {
+  return etag ? { 'If-Match': etag } : { 'If-None-Match': '*' };
+}
+
+// サーバーのデータが、この端末の知らないうちに変わっていたとき（412）に、上書きしてよいか聞く文
+// knew: この端末が版を知っていたか。time: サーバーのデータを保存した日時（データがなければ空）
+function conflictMessage(knew: boolean, time: string): string {
+  if (!time) {
+    return 'サーバーのデータは、この端末で最後に送った・取ってきたあとに消えています（ほかの端末で「サーバーから消す」を押したか、180日間送られなかったため）。\n\nこの端末のデータを送りますか？';
+  }
+  const what = knew
+    ? `サーバーのデータが、この端末で最後に送った・取ってきたあとに変わっています（${time} に保存。ほかの端末から送ったようです）。`
+    : `サーバーには、この端末でまだ取ってきていないデータがあります（${time} に保存）。`;
+  return `${what}\n\nこの端末のデータで上書きしますか？\nサーバーのデータを使うときは「キャンセル」を押してから、「サーバーから取ってくる」を押してください。`;
 }
 
 // 送るデータから、素材のアイコンを抜く
@@ -179,10 +224,25 @@ async function push(): Promise<void> {
   setBusy(true);
   status.textContent = '送っています…';
   try {
-    const res = await request('PUT', code, withoutIcons(app.state));
+    const body = withoutIcons(app.state);
+    const known = loadVersion(code);
+    let res = await request('PUT', code, body, versionCondition(known));
+    if (res.status === 412) {
+      // サーバーのデータが、この端末の知らないうちに変わっていた。黙って上書きせず、使う人に聞く
+      const time = res.etag ? formatTime((res.json as { updatedAt?: unknown } | null)?.updatedAt) : '';
+      if (!confirm(conflictMessage(known !== null, time))) {
+        status.textContent = '送るのをやめました。サーバーのデータを使うときは「サーバーから取ってくる」を押してください';
+        return;
+      }
+      // 上書きしてよいと答えたので、412 で返ってきた今の版を付けて送り直す（データがなければ、作る）
+      res = await request('PUT', code, body, versionCondition(res.etag));
+    }
     if (res.status === 200) {
+      saveVersion(code, res.etag);
       const time = formatTime((res.json as { updatedAt?: unknown } | null)?.updatedAt);
       status.textContent = `サーバーに送りました（${time}）`;
+    } else if (res.status === 412) {
+      status.textContent = '送れませんでした。確かめている間に、サーバーのデータがまた変わりました。もう一度「サーバーに送る」を押してください';
     } else if (res.status === 413) {
       status.textContent = 'データが大きすぎて送れませんでした（128KB まで）';
     } else if (res.status === 503) {
@@ -206,6 +266,7 @@ async function pull(): Promise<void> {
   try {
     const res = await request('GET', code);
     if (res.status === 404) {
+      saveVersion(code, null);
       status.textContent = 'この同期コードのデータは、サーバーにありません。先にほかの端末から送ってください（180日間送られなかったデータは消えます）';
       return;
     }
@@ -221,8 +282,17 @@ async function pull(): Promise<void> {
       return;
     }
     // JSON の読み込み（backup.ts）と同じく、形を整えてから保存し、画面を作り直す。アイコンはこの端末のものを残す
+    const before = app.state;
     app.state = withLocalIcons(normalizeState(saved.data), app.state);
-    app.save();
+    // 保存できなかったら（ブラウザの保存できる量がいっぱいなど）、元に戻して知らせる
+    // 版だけ覚えてしまうと、この端末の古いデータを、ほかの端末のデータに気づかないまま送れてしまうため
+    if (!app.save()) {
+      app.state = before;
+      status.textContent = '取ってきたデータを、この端末に保存できませんでした（ブラウザに保存できる量がいっぱいかもしれません）';
+      return;
+    }
+    // 取ってきたデータの版を覚える（次に送るとき、そのあとほかの端末から送られていないかをサーバーが確かめる）
+    saveVersion(code, res.etag);
     location.reload();
   } catch {
     status.textContent = NETWORK_ERROR;
@@ -241,6 +311,8 @@ async function remove(): Promise<void> {
   status.textContent = '消しています…';
   try {
     const res = await request('DELETE', code);
+    // サーバーにデータがなくなったので、版を忘れる（次に送るときは「まだデータがないときだけ作って」になる）
+    if (res.status === 200 || res.status === 404) saveVersion(code, null);
     if (res.status === 200) {
       status.textContent = 'サーバーのデータを消しました。この端末のデータは残っています';
     } else if (res.status === 404) {
