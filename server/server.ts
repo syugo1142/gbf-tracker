@@ -33,7 +33,8 @@ const CODE_PATTERN = /^[A-Za-z0-9_-]{32,64}$/;
 // ハッシュは、同じ入力からはいつも同じ値になり、値から元の入力には戻せない計算。届いた同期コードのハッシュを計算して行を探す
 // パスワードの保存には、わざと遅い計算（bcrypt や Argon2）を使う。人が決めるパスワードは短く、総当たりで当てられるため
 // 同期コードはでたらめな 32 バイト（256 ビット）で総当たりできないので、速い SHA-256 で十分
-// 前に保存した行（同期コードがそのまま入っている行）と見分けられるよう、先頭に「sha256:」を付ける（同期コードには : を使わない）
+// 先頭に「sha256:」を付ける（同期コードには : を使わない）。前は同期コードをそのまま保存していたので、その行と見分けて移すために付けた
+// 2026-12-14 に移し終えたのを確かめて、移す処理は消した。ハッシュの方式を変えるときにも見分けられるよう、印は残している
 const HASH_PREFIX = 'sha256:';
 
 async function hashCode(code: string): Promise<string> {
@@ -41,11 +42,6 @@ async function hashCode(code: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
   return HASH_PREFIX + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
-
-// 1 回の掃除で、ハッシュに書き換える行の数の上限。残りは次の日に書き換える
-// 無料プランでは、1 回の呼び出しで D1 に送れる問い合わせの数に上限（50）があるため
-// 1 行につき batch を 1 回送り（batch は中の SQL がいくつでも 1 回と数える）、掃除のほかの問い合わせ 2 回と合わせて 22 回にする
-const MIGRATE_PER_RUN = 20;
 
 // ---------- 競合を見つける（楽観的ロック） ----------
 // 2台の端末が同じデータを別々に書き換えて送ると、あとから送ったほうが、先に送られたデータを黙って消してしまう（ロストアップデート）
@@ -121,11 +117,7 @@ app.use('/api/sync', async (c, next) => {
   if (!code) return c.json({ error: 'code required' }, 401, { 'WWW-Authenticate': 'Bearer' });
   // 形が違えば 400（リクエストの間違い）
   if (!CODE_PATTERN.test(code)) return c.json({ error: 'invalid code' }, 400);
-  const key = await hashCode(code);
-  // 【移す間だけ】同期コードがそのまま入った前の行があれば、ここでハッシュに書き換える（すべて移し終えたら消す）
-  // OR IGNORE: ハッシュの行がもうあって書き換えられないときは、何もしない（エラーにしない）。残った前の行は、毎日の掃除で消える
-  await c.env.DB.prepare('UPDATE OR IGNORE sync SET code = ? WHERE code = ?').bind(key, code).run();
-  c.set('key', key);
+  c.set('key', await hashCode(code));
   await next();
   // 同期の返事は、ブラウザに覚えさせない（no-store）。だれかのデータが端末に残らないようにし、
   // ETag を付けた返事を、ブラウザが版の確かめ（If-None-Match）に使い回さないようにするため
@@ -259,21 +251,5 @@ export default {
     const before = new Date(controller.scheduledTime - KEEP_DAYS * 24 * 60 * 60 * 1000).toISOString();
     const result = await env.DB.prepare('DELETE FROM sync WHERE updated_at < ?').bind(before).run();
     console.log(`${before} より前に送られた同期コードを ${result.meta.changes} 件消しました`);
-
-    // 【移す間だけ】同期コードがそのまま入った前の行を、ハッシュに書き換える（アクセスのない行も移すため。すべて移し終えたら消す）
-    // LIKE の % は「何文字でもよい」。sha256: で始まらない行が、前の行
-    const { results } = await env.DB
-      .prepare(`SELECT code FROM sync WHERE code NOT LIKE '${HASH_PREFIX}%' LIMIT ?`)
-      .bind(MIGRATE_PER_RUN)
-      .all<{ code: string }>();
-    const update = env.DB.prepare('UPDATE OR IGNORE sync SET code = ? WHERE code = ?');
-    const remove = env.DB.prepare('DELETE FROM sync WHERE code = ?');
-    for (const { code } of results) {
-      // 書き換えられなかった（ハッシュの行がもうある）ときは、前の行のほうが古いので消す
-      // batch は、渡した SQL を順に、まとめて 1 回で D1 に送る
-      await env.DB.batch([update.bind(await hashCode(code), code), remove.bind(code)]);
-    }
-    // 同期コードそのものはログに出さず、数だけ出す
-    console.log(`同期コードがそのまま入った行を ${results.length} 件、ハッシュに書き換えました`);
   },
 } satisfies ExportedHandler<Env>;
