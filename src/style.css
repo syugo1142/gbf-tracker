@@ -52,6 +52,20 @@ body {
 /* 本文の列（幅 960px、左右の余白 16px）と左端をそろえる */
 .app-header h1 { max-width: 928px; margin: 0 auto; font-size: 1.15rem; letter-spacing: .04em; }
 
+/* ---------- 知らせ（notice.ts） ---------- */
+/* 左に色の線を引いた箱。保存できなかったとき・データが読めなかったときは赤（warning）、直しただけのときは青緑 */
+.notice {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  background: var(--tile);
+  border-left: 4px solid var(--accent);
+  border-radius: 4px;
+}
+.notice.warning { border-left-color: var(--bad); }
+.notice p { margin: 0 0 8px; }
+/* ヘッダーの中の警告は、見出しと同じ列にそろえる */
+.app-header .notice { max-width: 928px; margin: 8px auto 0; }
+
 /* 本文とフッターは少し明るい灰色の列にし、左右に細い線を引く */
 main, .app-footer {
   max-width: 960px;

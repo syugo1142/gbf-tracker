@@ -16,6 +16,10 @@ https://syugo1142.github.io/gbf-tracker/ を開きます。
 
 データはブラウザのlocalStorageに保存します。ブラウザのデータを消すと消えるので、「バックアップ」から書き出しておいてください。
 
+保存できなかったとき（ブラウザに保存できる量がいっぱいのときなど）は、画面の上に警告が出ます。「JSONを書き出す」で控えを取ってから、使っていない素材の画像を外すなどして空きを作ってください。
+
+保存されていたデータ、読み込んだJSON、同期で取ってきたデータに読めないところがあれば、読めるところだけを使い、外した数を知らせます。このブラウザに保存されていたデータのときは、元のデータを控えとして残し、ファイルに書き出せるようにします。
+
 ### 同期
 1. 1台目で「同期」を開き、「新しく作る」を押して同期コードを作り、「サーバーに送る」を押します
 2. 「コピー」で同期コードをコピーし、2台目の「同期」の欄に貼り付けて、「サーバーから取ってくる」を押します
@@ -46,7 +50,7 @@ https://syugo1142.github.io/gbf-tracker/ を開きます。
 - アップデートで必要数が変わることがあります。実際の数はゲーム内で確認してください
 
 ## 使用技術
-- フロントエンド: TypeScript、[Vite](https://vite.dev/)
+- フロントエンド: TypeScript、[Vite](https://vite.dev/)、node:test（計算と保存データの確かめのテスト）
 - バックエンド: TypeScript、[Hono](https://hono.dev/)、node:test（API のテスト）
 - データベース: [Cloudflare D1](https://developers.cloudflare.com/d1/)（SQLite）
 - インフラ・CI/CD: GitHub Pages（画面のホスティング）、[Cloudflare Workers](https://developers.cloudflare.com/workers/)（同期サーバーのホスティング）、GitHub Actions（型チェック・テスト、画面と同期サーバーのデプロイ）、Wrangler（同期サーバーのテスト・デプロイ）
@@ -71,14 +75,14 @@ npm run build      # デプロイするファイルを dist/ に作る
 npm run db:migrate # 手元の同期サーバー用のデータベースに表を作る（初めてのときと、表を変えたとき）
 npm start          # 同期サーバーを手元で起動する（http://localhost:3000。npm run dev の画面の「同期」はここにつながる）
 npm run typecheck  # 型の間違いがないか確かめる
-npm test           # 同期サーバーの API を自動でテストする（test/server.test.ts）
+npm test           # 自動テストを動かす（同期サーバーの API、画面の計算と保存データの確かめ、プリセットのデータ）
 npm run deploy     # 型チェックとテストに通ったら、同期サーバーを手元から Cloudflare Workers にデプロイする（ふだんは push で自動）
 ```
 main に push すると、GitHub Actions が型チェックとテストを行い、画面をビルドして GitHub Pages にデプロイします。同期サーバーに関係するファイル（`server/`、`wrangler.jsonc`、`package.json` など）が変わったときは、同期サーバーも Cloudflare Workers にデプロイします。
 
 データベースの表を変えたとき（`server/migrations/` に SQL を足したとき）は、push の前に `npx wrangler d1 migrations apply DB --remote` で本物のデータベースに当てます。
 
-テストは、同期サーバーを Workers と同じ仕組み（workerd）で動かし、テスト用のデータベースを使います。開発用のデータベースには触りません。
+同期サーバーのテストは、同期サーバーを Workers と同じ仕組み（workerd）で動かし、テスト用のデータベースを使います。開発用のデータベースには触りません。画面のテストは、画面の部品（DOM）を使わない計算と保存データの確かめの関数を、Node.js で直接動かします。
 
 ## 関連ツール
 - [グラブル天井計算](https://syugo1142.github.io/gbf-tenjou-keisan/)（[リポジトリ](https://github.com/syugo1142/gbf-tenjou-keisan)）: 宝晶石とチケットから、天井までの残りを計算する

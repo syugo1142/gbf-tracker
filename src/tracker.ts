@@ -1,10 +1,13 @@
 // 素材トラッカー: 目標と素材の一覧を表示し、所持数の入力や、目標の追加・完了などを受け付ける
 import { el, byId, uid, toNum, formatNum } from './util.ts';
 import type { Props, Child } from './util.ts';
+import { CATEGORIES } from './storage.ts';
 import type { Category, Material, Requirement, Target } from './storage.ts';
+import { consumeMaterials, mergeMaterialValues, mergeReqs, requiredTotals, returnMaterials, shortOf } from './calc.ts';
 import { app } from './app.ts';
+import { reportSave } from './notice.ts';
 import { createIcon, fileToIcon, pickImageFile } from './icons.ts';
-import { PRESETS, PRESET_RENAMES, PRESET_CATEGORIES, presetCategory, presetLabel } from './presets.ts';
+import { PRESETS, PRESET_RENAMES, presetCategory, presetLabel } from './presets.ts';
 import type { Preset } from './presets.ts';
 import { initPresetForm } from './presetForm.ts';
 
@@ -79,7 +82,7 @@ function loadTab(): Tab {
   try {
     // 保存されている値が分類の名前のときだけ使う
     const saved = localStorage.getItem(TAB_KEY);
-    return PRESET_CATEGORIES.find((c) => c === saved) ?? 'すべて';
+    return CATEGORIES.find((c) => c === saved) ?? 'すべて';
   } catch {
     return 'すべて';
   }
@@ -148,14 +151,12 @@ function migrateMaterialNames(): void {
     }
     changed = true;
   }
-  if (changed) app.save();
+  if (changed) reportSave(app.save());
 }
 
 // 素材 from を素材 to にまとめる。所持数を足し、目標の中の from を to に置き換えて、from を消す
 function mergeMaterialInto(from: Material, to: Material): void {
-  to.owned += from.owned;
-  // 1周平均は、まとめる先に入っていなければ（0 なら）from のものを使う
-  to.perRun = to.perRun || from.perRun;
+  mergeMaterialValues(to, from);
   for (const t of app.state.targets) {
     for (const r of t.reqs) {
       if (r.materialId === from.id) r.materialId = to.id;
@@ -182,14 +183,15 @@ function addReqRow(): void {
   reqRows.append(row);
 }
 
-// 入力された行を読む。素材名が空の行と、個数が 0 の行は飛ばす
+// 入力された行を読む。素材名が空の行と、個数が 1 未満の行は飛ばす
 function readReqRows(): { name: string; qty: number }[] {
   const rows: { name: string; qty: number }[] = [];
   for (const row of reqRows.querySelectorAll('.req-row')) {
     // 前の版の仮の名前で入力されても、正式名称にそろえる
     const name = renamed(row.querySelector<HTMLInputElement>('.req-name')?.value.trim() ?? '');
-    const qty = toNum(row.querySelector<HTMLInputElement>('.req-qty')?.value);
-    if (name && qty > 0) rows.push({ name, qty });
+    // 個数は整数にする（保存データの確かめ方 normalizeState と同じきまり。小数のまま保存すると、次に開いたときに直したと知らせてしまう）
+    const qty = Math.floor(toNum(row.querySelector<HTMLInputElement>('.req-qty')?.value));
+    if (name && qty >= 1) rows.push({ name, qty });
   }
   return rows;
 }
@@ -248,32 +250,11 @@ function findMaterial(id: string): Material | undefined {
   return app.state.materials.find((m) => m.id === id);
 }
 
-// 同じ素材が複数行にあれば、1行にまとめて個数を足す
-function mergeReqs(reqs: Requirement[]): Requirement[] {
-  const totals = new Map<string, number>();
-  for (const r of reqs) {
-    totals.set(r.materialId, (totals.get(r.materialId) || 0) + r.qty);
-  }
-  return [...totals].map(([materialId, qty]) => ({ materialId, qty }));
-}
-
-// 未完了の目標から、素材ごとの必要数を合計する（素材 ID → 必要数）
-function requiredTotals(): Map<string, number> {
-  const totals = new Map<string, number>();
-  for (const t of app.state.targets) {
-    if (t.done) continue;
-    for (const r of t.reqs) {
-      totals.set(r.materialId, (totals.get(r.materialId) || 0) + r.qty);
-    }
-  }
-  return totals;
-}
-
 // ---------- 描画 ----------
 
-// 状態を保存して、画面を作り直す
+// 状態を保存して、画面を作り直す。保存できなかったら、画面の上に警告を出す（notice.ts）
 function commit(): void {
-  app.save();
+  reportSave(app.save());
   render();
 }
 
@@ -296,7 +277,7 @@ function renderMaterials(): void {
     materialGrid.append(el('p', { class: 'empty', text: 'まだ素材がありません。' }));
     return;
   }
-  const totals = requiredTotals();
+  const totals = requiredTotals(app.state.targets);
   for (const m of app.state.materials) {
     materialGrid.append(materialTile(m, totals.get(m.id) || 0));
   }
@@ -354,7 +335,8 @@ function ownedStepper(m: Material): HTMLDivElement {
     'aria-label': `${m.name}の所持数`,
   });
   input.addEventListener('change', () => {
-    m.owned = toNum(input.value);
+    // 所持数は整数にする（個数と同じく、小数は切り捨てる）
+    m.owned = Math.floor(toNum(input.value));
     commit();
   });
   return el('div', { class: 'stepper' }, [
@@ -385,7 +367,7 @@ function perRunInput(m: Material): HTMLInputElement {
 
 // 全素材の合計の、素材1つ分のタイル。いちばん大事な不足数を大きく出し、1周平均と削除は開いたときだけ出す
 function materialTile(m: Material, need: number): HTMLDivElement {
-  const short = Math.max(0, need - m.owned);
+  const short = shortOf(need, m.owned);
   const sub = [`必要 ${formatNum(need)}`];
   if (short > 0 && m.perRun > 0) sub.push(runsText(m, short));
   return el('div', { class: `mat-tile ${statusClass(need, short)}` }, [
@@ -424,7 +406,7 @@ function materialMore(m: Material): HTMLDetailsElement {
 
 // 目標の中の表の、素材1行分。sharedWith はこの素材を使うほかの目標の名前
 function materialRow(m: Material, need: number, sharedWith: string[]): HTMLTableRowElement {
-  const short = Math.max(0, need - m.owned);
+  const short = shortOf(need, m.owned);
   // ほかの目標でも使う素材には「共通」の印を付ける
   const sharedBadge = sharedWith.length > 0
     ? el('span', { class: 'badge shared', text: '共通', title: `ほかの目標でも使用: ${sharedWith.join('、')}` })
@@ -459,6 +441,8 @@ async function setMaterialIcon(m: Material): Promise<void> {
     alert('保存容量が足りないため、画像を登録できませんでした。使っていない素材の画像を外してから試してください。');
     return;
   }
+  // 保存できたので、前に保存できなかったときの警告が出ていれば消す
+  reportSave(true);
   render();
 }
 
@@ -522,7 +506,7 @@ function renderTargets(): void {
 
 // 未完了の目標を、キャラ・武器・その他（自分で素材を指定した目標）に分ける。目標がない分類は除く
 function groupByCategory(active: Target[]): CategoryGroup[] {
-  return PRESET_CATEGORIES
+  return CATEGORIES
     .map((category) => ({ category, items: active.filter((t) => categoryOf(t) === category) }))
     .filter((g) => g.items.length > 0);
 }
@@ -695,10 +679,7 @@ function undoButton(t: Target): HTMLButtonElement {
 // 目標を完了にして、使う素材を所持数から差し引く
 function completeTarget(t: Target): void {
   if (!confirm(`「${t.name}」を完了にして、所持数から素材を差し引きますか？`)) return;
-  for (const r of t.reqs) {
-    const m = findMaterial(r.materialId);
-    if (m) m.owned = Math.max(0, m.owned - r.qty);
-  }
+  consumeMaterials(app.state.materials, t);
   t.done = true;
   commit();
 }
@@ -706,10 +687,7 @@ function completeTarget(t: Target): void {
 // 完了を取り消して、差し引いた素材を所持数に戻す
 function undoTarget(t: Target): void {
   if (!confirm(`「${t.name}」を未完了に戻して、消費した素材を所持数に戻しますか？`)) return;
-  for (const r of t.reqs) {
-    const m = findMaterial(r.materialId);
-    if (m) m.owned += r.qty;
-  }
+  returnMaterials(app.state.materials, t);
   t.done = false;
   commit();
 }

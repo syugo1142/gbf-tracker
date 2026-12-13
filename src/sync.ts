@@ -1,7 +1,7 @@
 // 同期: 同期コードを合言葉にして、データを同期サーバー（server/server.ts）に送ったり取ってきたりする
 // 素材のアイコンは送らない（ゲームの画像をサーバーに預からないため。データも小さくなる）。アイコンは端末ごとに登録する
 import { byId } from './util.ts';
-import { normalizeState } from './storage.ts';
+import { describeRepairs, hasRepairs, normalizeState, nothingReadable } from './storage.ts';
 import type { AppState } from './storage.ts';
 import { app } from './app.ts';
 
@@ -202,8 +202,6 @@ function withLocalIcons(next: AppState, current: AppState): AppState {
   return {
     ...next,
     materials: next.materials.map((m) => {
-      // 中身の形までは確かめていないので、オブジェクトでないものはそのまま残す（normalizeState と同じ扱い）
-      if (typeof m !== 'object' || m === null) return m;
       const { icon: _icon, ...rest } = m;
       const icon = iconById.get(m.id) ?? iconByName.get(m.name);
       return icon ? { ...rest, icon } : rest;
@@ -270,20 +268,33 @@ async function pull(): Promise<void> {
       status.textContent = 'この同期コードのデータは、サーバーにありません。先にほかの端末から送ってください（180日間送られなかったデータは消えます）';
       return;
     }
-    // 返事の中身は { data, updatedAt } の形のはず。違っていたら読み込まない
-    const saved = res.json as { data?: unknown; updatedAt?: unknown } | null;
-    if (res.status !== 200 || typeof saved?.data !== 'object' || saved.data === null) {
+    if (res.status !== 200) {
       status.textContent = `取ってこられませんでした（エラー ${res.status}）`;
       return;
     }
-    const time = formatTime(saved.updatedAt);
-    if (!confirm(`サーバーのデータ（${time} に保存）で、この端末のデータを上書きしますか？`)) {
+    // 返事の中身は { data, updatedAt } の形のはず
+    // JSON の読み込み（backup.ts）と同じく、上書きしてよいかを聞く前に data を確かめ、読めないところがあれば一緒に聞く
+    const saved = res.json as { data?: unknown; updatedAt?: unknown } | null;
+    const result = normalizeState(saved?.data);
+    if (!result.ok) {
+      status.textContent = result.reason === 'newer'
+        ? '取ってきたデータは、このページより新しい版で送られたため読み込めません。ページを読み込み直してから、もう一度お試しください'
+        : '取ってきたデータの形が違うため、読み込めませんでした';
+      return;
+    }
+    if (nothingReadable(result.state, result.repairs)) {
+      status.textContent = '取ってきたデータには、読めるデータがありませんでした';
+      return;
+    }
+    const time = formatTime(saved?.updatedAt);
+    const note = hasRepairs(result.repairs) ? `取ってきたデータのうち、${describeRepairs(result.repairs)}。\n\n` : '';
+    if (!confirm(`${note}サーバーのデータ（${time} に保存）で、この端末のデータを上書きしますか？`)) {
       status.textContent = '取ってくるのをやめました';
       return;
     }
-    // JSON の読み込み（backup.ts）と同じく、形を整えてから保存し、画面を作り直す。アイコンはこの端末のものを残す
+    // 確かめたデータを保存し、画面を作り直す。アイコンはこの端末のものを残す
     const before = app.state;
-    app.state = withLocalIcons(normalizeState(saved.data), app.state);
+    app.state = withLocalIcons(result.state, app.state);
     // 保存できなかったら（ブラウザの保存できる量がいっぱいなど）、元に戻して知らせる
     // 版だけ覚えてしまうと、この端末の古いデータを、ほかの端末のデータに気づかないまま送れてしまうため
     if (!app.save()) {

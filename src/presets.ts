@@ -1127,9 +1127,7 @@ function createRenames(): Record<string, string> {
 // 以前の版で仮の名前にしていた素材の、正式名称への対応表。旧名 → 新名
 export const PRESET_RENAMES = createRenames();
 
-// コンテンツの大分類。プリセットの選択肢と目標リストをこの順に分けて並べる
-export const PRESET_CATEGORIES: Category[] = ['キャラ', '武器', 'その他'];
-// 大分類が「キャラ」になるコンテンツ。ほかは「武器」
+// 大分類（storage.ts の CATEGORIES）が「キャラ」になるコンテンツ。ほかは「武器」
 const CHARACTER_GROUPS = ['十天衆', '十賢者', '天星器（十天衆加入）'];
 
 export function presetCategory(p: Preset): Category {

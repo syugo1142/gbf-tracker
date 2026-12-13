@@ -1,7 +1,8 @@
 // 目標の「プリセットから追加」のフォーム。コンテンツ → （キャラ名など）→ プリセット の順に選ぶ
 // 目標を作るのは tracker.ts。このファイルは、選ばれたプリセットと個数を onAdd に渡すだけ
 import { el, byId, formField, toNum, formatNum } from './util.ts';
-import { PRESETS, PRESET_CATEGORIES, presetCategory } from './presets.ts';
+import { CATEGORIES } from './storage.ts';
+import { PRESETS, presetCategory } from './presets.ts';
 import type { Preset } from './presets.ts';
 
 // 2段目（sub。キャラ名など）を何と呼ぶか。ここにないコンテンツは「武器」
@@ -39,7 +40,7 @@ export function initPresetForm(onAdd: (preset: Preset, count: number) => void): 
 // コンテンツの選択肢を、キャラ・武器などの大分類ごとに見出し（optgroup）を付けて並べる
 function fillGroups(): void {
   groupSelect.append(el('option', { value: '', text: 'コンテンツを選択' }));
-  for (const category of PRESET_CATEGORIES) {
+  for (const category of CATEGORIES) {
     const groups = unique(PRESETS.filter((p) => presetCategory(p) === category).map((p) => p.group));
     if (groups.length === 0) continue;
     const options = groups.map((g) => el('option', { value: g, text: g }));

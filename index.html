@@ -8,9 +8,17 @@
 <body>
   <header class="app-header">
     <h1>グラブル素材管理</h1>
+    <!-- 保存できなかったときの警告（notice.ts）。画面の上に固定したヘッダーの中に出し、次に保存できたら消す -->
+    <div id="save-warning" class="notice warning" role="alert" hidden>
+      <p>保存できませんでした（ブラウザに保存できる量がいっぱいかもしれません）。このままページを閉じると、変更が消えます。先に控えを書き出してから、使っていない素材の画像を外すなどして、空きを作ってください。</p>
+      <button type="button" id="save-warning-export">JSONを書き出す</button>
+    </div>
   </header>
 
   <main>
+    <!-- 保存データを読み込んだときに見つけたこと（notice.ts。壊れていた・一部を直した など） -->
+    <div id="load-notice" class="notice" role="status" hidden></div>
+
     <!-- 素材トラッカー -->
     <div class="card">
       <h2>目標</h2>
