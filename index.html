@@ -7,7 +7,11 @@
 </head>
 <body>
   <header class="app-header">
-    <h1>グラブル素材管理</h1>
+    <div class="header-row">
+      <h1>グラブル素材管理</h1>
+      <!-- 未完了の目標の数（tracker.ts が入れる） -->
+      <span id="active-count" class="header-count"></span>
+    </div>
     <!-- 保存できなかったときの警告（notice.ts）。画面の上に固定したヘッダーの中に出し、次に保存できたら消す -->
     <div id="save-warning" class="notice warning" role="alert" hidden>
       <p>保存できませんでした（ブラウザに保存できる量がいっぱいかもしれません）。このままページを閉じると、変更が消えます。先に「JSONを書き出す」で控えを取ってください。</p>
@@ -19,9 +23,13 @@
     <!-- 保存データを読み込めなかったときの知らせ（notice.ts。壊れていた・新しい版だった） -->
     <div id="load-notice" class="notice warning" role="status" hidden></div>
 
-    <!-- 素材トラッカー -->
-    <div class="card">
-      <h2>目標</h2>
+    <!-- 要約と目標の追加。要約の文は tracker.ts が入れる -->
+    <div class="lead">
+      <p id="lead-summary"></p>
+      <button type="button" id="add-open" class="primary" aria-expanded="false" aria-controls="add-panel">目標を追加</button>
+    </div>
+    <!-- 目標を追加するフォーム。「目標を追加」を押すと開く（目標が1件もないときは、最初から開く） -->
+    <div id="add-panel" class="add-panel" hidden>
       <form id="preset-form" class="inline-form">
         <select name="group" required aria-label="コンテンツ"></select>
         <select name="sub" hidden></select>
@@ -30,7 +38,7 @@
         <button type="submit">プリセットから追加</button>
       </form>
       <p class="hint" id="preset-info"></p>
-      <details>
+      <details class="custom-target">
         <summary>自分で素材を指定して登録</summary>
         <p class="hint">素材名を入力すると候補が出ます。まだ登録していない素材は、所持数0で「全素材の合計」に追加されます。</p>
         <form id="target-form">
@@ -42,22 +50,27 @@
           </div>
         </form>
       </details>
-      <div class="list-tools">
-        <div id="target-tabs" class="tabs" role="group" aria-label="表示する目標の分類"></div>
-        <button type="button" id="open-all">すべて開く</button>
-        <button type="button" id="close-all">すべて閉じる</button>
-      </div>
-      <div id="target-list"></div>
     </div>
 
-    <details class="card" id="all-materials">
-      <summary><h2>全素材の合計</h2></summary>
-      <p class="hint">未完了の目標で使う素材の合計です。「1周平均」を入れると、不足分を集める周回数の目安が出ます。</p>
-      <div id="material-grid" class="mat-grid"></div>
-    </details>
+    <section class="section" aria-labelledby="materials-title">
+      <h2 id="materials-title">全素材の合計</h2>
+      <p class="desc">未完了の目標で使う素材の合計です。表の下の「1周平均・削除」を開いて1周平均を入れると、不足分を集める周回数の目安が出ます。</p>
+      <div id="material-list"></div>
+    </section>
+
+    <section class="section" aria-labelledby="targets-title">
+      <h2 id="targets-title">目標</h2>
+      <p class="desc">「共通」の付いた素材はほかの目標でも使います。合計の不足は「全素材の合計」で確認できます。</p>
+      <div class="list-tools">
+        <div id="target-tabs" class="tabs" role="group" aria-label="表示する目標の分類"></div>
+        <button type="button" id="open-all" class="text-button">すべて開く</button>
+        <button type="button" id="close-all" class="text-button">すべて閉じる</button>
+      </div>
+      <div id="target-list"></div>
+    </section>
 
     <!-- バックアップ -->
-    <details class="card" id="backup">
+    <details class="foldout" id="backup">
       <summary><h2>バックアップ</h2></summary>
       <p>データはこのブラウザ内（localStorage）に保存されています。サーバーに送るのは、「同期」の「サーバーに送る」を押したときだけです。ブラウザのデータを消すと消えるので、定期的に書き出しておいてください。</p>
       <div class="row-buttons">
@@ -69,7 +82,7 @@
     </details>
 
     <!-- 同期 -->
-    <details class="card" id="sync">
+    <details class="foldout" id="sync">
       <summary><h2>同期</h2></summary>
       <p class="hint">同じ同期コードを入れた端末どうしで、サーバーを通してデータを受け渡しできます。</p>
       <ol class="hint sync-list">

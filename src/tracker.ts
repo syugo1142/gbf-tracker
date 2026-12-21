@@ -11,10 +11,13 @@ import type { Preset } from './presets.ts';
 import { initPresetForm } from './presetForm.ts';
 
 // index.html の要素
+const activeCount = byId('active-count', HTMLSpanElement);
+const leadSummary = byId('lead-summary', HTMLParagraphElement);
+const addOpen = byId('add-open', HTMLButtonElement);
+const addPanel = byId('add-panel', HTMLDivElement);
 const reqRows = byId('req-rows', HTMLDivElement);
 const targetForm = byId('target-form', HTMLFormElement);
-const allMaterials = byId('all-materials', HTMLDetailsElement);
-const materialGrid = byId('material-grid', HTMLDivElement);
+const materialList = byId('material-list', HTMLDivElement);
 const materialNames = byId('material-names', HTMLDataListElement);
 const targetList = byId('target-list', HTMLDivElement);
 const targetTabs = byId('target-tabs', HTMLDivElement);
@@ -96,14 +99,23 @@ function saveTab(tab: Tab): void {
   }
 }
 
+// 目標の一覧だけでなく全体を描き直す（render() が、押したタブにフォーカスを戻すため）
 function selectTab(tab: Tab): void {
   saveTab(tab);
-  renderTargets();
+  render();
 }
 
 // 目標を追加したとき、ほかの分類のタブを開いていたら、追加した目標が見えるタブに切り替える
 function showCategory(category: Category): void {
   if (currentTab !== 'すべて' && currentTab !== category) saveTab(category);
+}
+
+// ---------- 目標を追加するフォームの開閉 ----------
+
+// aria-expanded は、ボタンで開くものが今開いているかを読み上げソフトに伝える
+function setAddPanelOpen(open: boolean): void {
+  addPanel.hidden = !open;
+  addOpen.setAttribute('aria-expanded', String(open));
 }
 
 // ---------- 準備 ----------
@@ -116,8 +128,15 @@ export function initTracker(): void {
     addCustomTarget();
   });
 
-  allMaterials.open = openIds.has('all-materials');
-  allMaterials.addEventListener('toggle', () => setOpen('all-materials', allMaterials.open));
+  // 目標を追加するフォームは、目標が1件もないときだけ最初から開く（何から始めればよいかが分かるように）
+  setAddPanelOpen(app.state.targets.length === 0);
+  addOpen.addEventListener('click', () => {
+    // 今閉じていれば開き、開いていれば閉じる
+    const open = addOpen.getAttribute('aria-expanded') !== 'true';
+    setAddPanelOpen(open);
+    // 開いたら最初の選択欄に移る（キーボードで続けて選べるように）
+    if (open) addPanel.querySelector('select')?.focus();
+  });
   byId('open-all', HTMLButtonElement).addEventListener('click', () => setAllTargetsOpen(true));
   byId('close-all', HTMLButtonElement).addEventListener('click', () => setAllTargetsOpen(false));
 
@@ -260,10 +279,51 @@ function commit(): void {
   render();
 }
 
+// 入力欄の値を変えたときの commit()
+// Tab で次の部品に移るときにも change が起きるが、そのときはまだ次の部品にフォーカスが移っていない
+// 描き直すのを、フォーカスが移ったあと（setTimeout で今の処理が終わったあと）にして、移った先にフォーカスを戻せるようにする
+function commitAfterFocusMoves(): void {
+  setTimeout(commit);
+}
+
+// 描き直すと部品が作り直されて、キーボードで選んでいた場所（フォーカス）がなくなる
+// そのままだと、＋を Enter で続けて押せず、Tab でも表の先頭に戻ってしまうので、
+// 描き直す前にフォーカスのあった部品が何番目かを覚えておき、描き直したあとに同じ順番の部品へ戻す
 function render(): void {
+  const focused = focusables().findIndex((x) => x === document.activeElement);
+  renderSummary();
   renderMaterials();
   renderTargets();
   refreshMaterialNames();
+  if (focused < 0) return;
+  // 完了や削除で部品が減り、同じ順番の部品がなくなったときは、最後の部品に移す
+  const after = focusables();
+  after[Math.min(focused, after.length - 1)]?.focus();
+}
+
+// 描き直す場所（全素材の合計、目標のタブと一覧）の中のフォーカスできる部品
+// 閉じた折りたたみの中の部品は画面に出ていないのでフォーカスできない。checkVisibility() で画面に出ている部品だけを数える
+function focusables(): HTMLElement[] {
+  const all = document.querySelectorAll<HTMLElement>(
+    '#material-list :is(button, input, summary), #target-tabs button, #target-list :is(button, input, summary)',
+  );
+  return [...all].filter((x) => x.checkVisibility());
+}
+
+// ヘッダーの未完了の目標の数と、その下の要約（不足している素材の種類の数・素材がそろった目標の数）
+function renderSummary(): void {
+  const active = app.state.targets.filter((t) => !t.done);
+  const totals = requiredTotals(app.state.targets);
+  const lackCount = app.state.materials.filter((m) => shortOf(totals.get(m.id) || 0, m.owned) > 0).length;
+  const readyCount = active.filter((t) => isReady(t)).length;
+  activeCount.textContent = `未完了 ${active.length}件`;
+  // 0 のときは色を付けない（赤い 0 や緑の 0 は目立つわりに伝えることがないため）
+  leadSummary.replaceChildren(
+    el('strong', {}, ['不足している素材 ', el('span', { class: lackCount > 0 ? 'lack-num' : '', text: `${lackCount}種` })]),
+    el('br'),
+    '素材がそろった目標 ',
+    el('span', { class: readyCount > 0 ? 'ready-num' : '', text: `${readyCount}件` }),
+  );
 }
 
 // 素材名の入力欄の候補を、登録済みの素材（先に並べる）とプリセットに出てくる素材に合わせる
@@ -272,22 +332,36 @@ function refreshMaterialNames(): void {
   materialNames.replaceChildren(...[...names].map((name) => el('option', { value: name })));
 }
 
-// 「全素材の合計」に、素材ごとのタイルを並べる
+// 「全素材の合計」の表と、その下の「1周平均・削除」の折りたたみ
 function renderMaterials(): void {
-  materialGrid.replaceChildren();
+  materialList.replaceChildren();
   if (app.state.materials.length === 0) {
-    materialGrid.append(el('p', { class: 'empty', text: 'まだ素材がありません。' }));
+    materialList.append(el('p', { class: 'empty', text: 'まだ素材がありません。' }));
     return;
   }
   const totals = requiredTotals(app.state.targets);
-  for (const m of app.state.materials) {
-    materialGrid.append(materialTile(m, totals.get(m.id) || 0));
-  }
+  const rows = app.state.materials.map((m) => materialTotalRow(m, totals.get(m.id) || 0));
+  materialList.append(
+    table(['素材', '所持', '必要', '不足', '目安'], rows, 'mat-table'),
+    details('mat-settings', { class: 'mat-settings' }, [
+      el('summary', { text: '1周平均・削除' }),
+      table(['素材', '1周平均', '削除'], app.state.materials.map(materialSettingsRow), 'settings-table'),
+    ]),
+  );
 }
 
-// ---------- 素材1つ分の部品（全素材の合計のタイルと、各目標の中の表で使う） ----------
+// 表を作る。見出しは、1列目（素材名）のほかは数の列として右に寄せる
+function table(headers: string[], rows: HTMLTableRowElement[], className: string): HTMLDivElement {
+  const ths = headers.map((h, i) => el('th', { class: i === 0 ? '' : 'num', text: h }));
+  return el('div', { class: 'table-wrap' }, el('table', { class: className }, [
+    el('thead', {}, el('tr', {}, ths)),
+    el('tbody', {}, rows),
+  ]));
+}
 
-// 不足していれば short、足りていれば ok（どの目標にも使っていなければ空）。色分けに使う
+// ---------- 素材1つ分の部品（全素材の合計の表と、各目標の中の表で使う） ----------
+
+// 不足していれば short、足りていれば ok（どの目標にも使っていなければ空）。行の色分けに使う
 function statusClass(need: number, short: number): string {
   if (short > 0) return 'short';
   if (need > 0) return 'ok';
@@ -300,14 +374,22 @@ function runsText(m: Material, short: number): string {
   return '—';
 }
 
-// 素材名（クリックで名前を変更）
-function nameLabel(m: Material): HTMLSpanElement {
-  return el('span', { class: 'mat-label' }, [
+// 表の素材名の欄。足りている素材は色だけでなく名前の前の「✓」でも分かるようにする
+// 名前はクリックで変更できる。after は名前の後ろに付けるもの（目標の中の表の「共通」）
+function nameCell(m: Material, ok: boolean, after: Child = null): HTMLTableCellElement {
+  return el('td', {}, el('div', { class: 'mat-name' }, [
+    ok ? el('span', { class: 'check', text: '✓' }) : null,
     el('button', {
       type: 'button', class: 'link', text: m.name, title: 'クリックで名前を変更',
       onclick: () => renameMaterial(m),
     }),
-  ]);
+    after,
+  ]));
+}
+
+// 不足数の欄。どの目標にも使っていない素材は「—」にする（0 と書くと、足りているように読めるため）
+function shortCell(need: number, short: number): HTMLTableCellElement {
+  return el('td', { class: 'num short-cell', text: need > 0 ? formatNum(short) : '—' });
 }
 
 // 所持数の入力欄と −・+ ボタン
@@ -319,12 +401,12 @@ function ownedStepper(m: Material): HTMLDivElement {
   input.addEventListener('change', () => {
     // 所持数は整数にする（個数と同じく、小数は切り捨てる）
     m.owned = Math.floor(toNum(input.value));
-    commit();
+    commitAfterFocusMoves();
   });
   return el('div', { class: 'stepper' }, [
-    el('button', { type: 'button', class: 'icon', text: '−', 'aria-label': `${m.name}を1減らす`, onclick: () => addOwned(m, -1) }),
+    el('button', { type: 'button', text: '−', 'aria-label': `${m.name}を1減らす`, onclick: () => addOwned(m, -1) }),
     input,
-    el('button', { type: 'button', class: 'icon', text: '+', 'aria-label': `${m.name}を1増やす`, onclick: () => addOwned(m, 1) }),
+    el('button', { type: 'button', text: '+', 'aria-label': `${m.name}を1増やす`, onclick: () => addOwned(m, 1) }),
   ]);
 }
 
@@ -342,64 +424,49 @@ function perRunInput(m: Material): HTMLInputElement {
   });
   input.addEventListener('change', () => {
     m.perRun = toNum(input.value);
-    commit();
+    commitAfterFocusMoves();
   });
   return input;
 }
 
-// 全素材の合計の、素材1つ分のタイル。いちばん大事な不足数を大きく出し、1周平均と削除は開いたときだけ出す
-function materialTile(m: Material, need: number): HTMLDivElement {
+// 全素材の合計の表の素材1行分（素材・所持・必要・不足・目安）
+function materialTotalRow(m: Material, need: number): HTMLTableRowElement {
   const short = shortOf(need, m.owned);
-  const sub = [`必要 ${formatNum(need)}`];
-  if (short > 0 && m.perRun > 0) sub.push(runsText(m, short));
-  return el('div', { class: `mat-tile ${statusClass(need, short)}` }, [
-    el('div', { class: 'mat-name' }, nameLabel(m)),
-    el('div', { class: 'mat-main' }, [
-      shortStatus(need, short),
-      el('div', { class: 'mat-owned' }, [el('span', { class: 'mat-field-label', text: '所持' }), ownedStepper(m)]),
-    ]),
-    el('p', { class: 'mat-sub', text: sub.join('・') }),
-    materialMore(m),
+  const status = statusClass(need, short);
+  return el('tr', { class: status }, [
+    nameCell(m, status === 'ok'),
+    el('td', { class: 'num' }, ownedStepper(m)),
+    el('td', { class: 'num', text: formatNum(need) }),
+    shortCell(need, short),
+    el('td', { class: 'num', text: runsText(m, short) }),
   ]);
 }
 
-// タイルの不足数の欄。不足していれば数を大きく出し、足りていれば「✓ OK」
-function shortStatus(need: number, short: number): HTMLDivElement {
-  if (short > 0) {
-    return el('div', { class: 'mat-short' }, [
-      el('span', { class: 'mat-short-label', text: '不足' }),
-      el('span', { class: 'mat-short-num', text: formatNum(short) }),
-    ]);
-  }
-  return el('div', { class: 'mat-done', text: need > 0 ? '✓ OK' : '使う目標なし' });
-}
-
-// タイルの「1周平均・削除」の折りたたみ
-function materialMore(m: Material): HTMLDetailsElement {
-  return details(`mat-${m.id}`, { class: 'mat-more' }, [
-    el('summary', { text: '1周平均・削除' }),
-    el('div', { class: 'mat-field' }, [
-      el('span', { class: 'mat-field-label', text: '1周平均' }),
-      perRunInput(m),
-      el('button', { type: 'button', class: 'icon danger mat-delete', text: '削除', onclick: () => deleteMaterial(m) }),
-    ]),
+// 「1周平均・削除」の表の素材1行分
+function materialSettingsRow(m: Material): HTMLTableRowElement {
+  return el('tr', {}, [
+    el('td', { text: m.name }),
+    el('td', { class: 'num' }, perRunInput(m)),
+    el('td', { class: 'num' }, el('button', {
+      type: 'button', class: 'danger', text: '削除', 'aria-label': `${m.name}を削除`,
+      onclick: () => deleteMaterial(m),
+    })),
   ]);
 }
 
-// 目標の中の表の、素材1行分。sharedWith はこの素材を使うほかの目標の名前
+// 目標の中の表の素材1行分（素材・所持・必要・不足）。sharedWith はこの素材を使うほかの目標の名前
 function materialRow(m: Material, need: number, sharedWith: string[]): HTMLTableRowElement {
   const short = shortOf(need, m.owned);
-  // ほかの目標でも使う素材には「共通」の印を付ける
-  const sharedBadge = sharedWith.length > 0
-    ? el('span', { class: 'badge shared', text: '共通', title: `ほかの目標でも使用: ${sharedWith.join('、')}` })
+  const status = statusClass(need, short);
+  // ほかの目標でも使う素材は名前の後ろに「共通」と書く。使う目標の名前はマウスを載せると出る
+  const shared = sharedWith.length > 0
+    ? el('span', { class: 'shared', text: '共通', title: `ほかの目標でも使用: ${sharedWith.join('、')}` })
     : null;
-  return el('tr', { class: statusClass(need, short) }, [
-    el('td', {}, el('div', { class: 'mat-name' }, [nameLabel(m), sharedBadge])),
-    el('td', {}, ownedStepper(m)),
-    el('td', { text: formatNum(need) }),
-    el('td', { class: 'short-cell', text: formatNum(short) }),
-    el('td', {}, perRunInput(m)),
-    el('td', { text: runsText(m, short) }),
+  return el('tr', { class: status }, [
+    nameCell(m, status === 'ok', shared),
+    el('td', { class: 'num' }, ownedStepper(m)),
+    el('td', { class: 'num', text: formatNum(need) }),
+    shortCell(need, short),
   ]);
 }
 
@@ -446,7 +513,7 @@ function renderTargets(): void {
   targetList.replaceChildren();
   targetTabs.replaceChildren();
   if (app.state.targets.length === 0) {
-    targetList.append(el('p', { class: 'empty', text: 'まだ目標がありません。上のフォームから追加してください。' }));
+    targetList.append(el('p', { class: 'empty', text: 'まだ目標がありません。「目標を追加」から追加してください。' }));
     return;
   }
 
@@ -533,48 +600,52 @@ function progressOf(t: Target): { ratio: number; readyCount: number } {
   return { ratio: sum / t.reqs.length, readyCount };
 }
 
-// ---------- 目標1つ分のカード ----------
+// 素材が全部そろっているか
+function isReady(t: Target): boolean {
+  return progressOf(t).readyCount === t.reqs.length;
+}
+
+// ---------- 目標1つ分 ----------
 
 // active は未完了の目標の一覧（「共通」の印を付けるのに使う）
 function targetCard(t: Target, active: Target[]): HTMLDetailsElement {
   const { ratio, readyCount } = progressOf(t);
   const ready = readyCount === t.reqs.length;
   const body = t.done ? doneItems(t) : requirementTable(t, active);
-  // 完了済みの目標には、「共通」の説明を出さない
-  const hint = t.done ? null : el('p', { class: 'hint', text: '「共通」の素材はほかの目標でも使います。合計の不足は下の「全素材の合計」で確認できます。' });
-  return details(t.id, { class: `target ${targetState(t, ready)}` }, [
-    targetSummary(t, ratio, targetStatus(t, ready, readyCount)),
+  return details(t.id, { class: t.done ? 'target done' : 'target' }, [
+    targetSummary(t, ratio, readyCount),
     el('div', { class: 'target-body' }, [
       body,
-      hint,
-      el('div', { class: 'row-buttons' }, targetButtons(t, ready)),
+      el('div', { class: 'actions' }, targetButtons(t, ready)),
     ]),
   ]);
 }
 
-// カードの色分けに使う状態。完了済みは done、素材が足りていれば ready
-function targetState(t: Target, ready: boolean): string {
-  if (t.done) return 'done';
-  if (ready) return 'ready';
-  return '';
-}
-
-// バッジの文字。「完了」は完了ボタンを押した目標にだけ使い、素材が足りただけの目標は「OK」にして区別する
-function targetStatus(t: Target, ready: boolean, readyCount: number): string {
-  if (t.done) return '完了';
-  if (ready) return 'OK';
-  return `${readyCount}/${t.reqs.length}種OK`;
-}
-
-// カードの見出し（目標名・バッジ・進捗バー）。クリックで開閉する
-function targetSummary(t: Target, ratio: number, status: string): HTMLElement {
+// 見出し（目標名・状態・進捗バー）。クリックで開閉する
+// 閉じたままでも、不足している素材の種類の数と、進み具合の割合が分かるようにする
+function targetSummary(t: Target, ratio: number, readyCount: number): HTMLElement {
   const head = el('div', { class: 'target-head' }, [
-    el('strong', { text: t.name }),
-    el('span', { class: 'badge', text: status }),
+    el('strong', { class: 'target-name', text: t.name }),
+    el('span', { class: 'target-status' }, targetStatus(t, readyCount)),
   ]);
   // 完了済みの目標には、進捗バーを出さない
-  const bar = t.done ? null : el('div', { class: 'bar small' }, el('div', { class: 'bar-fill', style: `width:${ratio * 100}%` }));
-  return el('summary', {}, [head, bar]);
+  if (t.done) return el('summary', {}, head);
+  // 割合は切り捨てる（99.6% を 100% と出すと、そろったように見えるため）
+  const progress = el('div', { class: 'progress' }, [
+    el('div', { class: 'bar' }, el('div', { class: 'bar-fill', style: `width:${ratio * 100}%` })),
+    el('span', { class: 'progress-num', text: `${Math.floor(ratio * 100)}%` }),
+  ]);
+  return el('summary', {}, [head, progress]);
+}
+
+// 状態の文字。「完了」は完了ボタンを押した目標にだけ使い、素材がそろっただけの目標は「素材OK」にして区別する
+function targetStatus(t: Target, readyCount: number): HTMLElement[] {
+  if (t.done) return [el('b', { class: 'status-ok', text: '完了' })];
+  const lack = t.reqs.length - readyCount;
+  const state = lack > 0
+    ? el('b', { class: 'status-short', text: `不足 ${lack}種` })
+    : el('b', { class: 'status-ok', text: '素材OK' });
+  return [state, el('span', { text: `素材 ${readyCount}/${t.reqs.length}種` })];
 }
 
 // 完了済みの目標の中身: 使った素材の一覧
@@ -587,7 +658,7 @@ function doneItems(t: Target): HTMLUListElement {
   return el('ul', { class: 'done-items' }, items);
 }
 
-// 未完了の目標の中身: 素材ごとの所持数・必要数・不足数の表
+// 未完了の目標の中身: 素材ごとの所持数・必要数・不足数の表（1周平均と目安は全素材の合計の表にだけ出す）
 function requirementTable(t: Target, active: Target[]): HTMLDivElement {
   const rows: HTMLTableRowElement[] = [];
   for (const r of t.reqs) {
@@ -596,11 +667,7 @@ function requirementTable(t: Target, active: Target[]): HTMLDivElement {
     if (!m) continue;
     rows.push(materialRow(m, r.qty, sharedTargetNames(m, t, active)));
   }
-  const headers = ['素材', '所持', '必要', '不足', '1周平均', '目安周回'];
-  return el('div', { class: 'table-wrap' }, el('table', { class: 'target-table' }, [
-    el('thead', {}, el('tr', {}, headers.map((h) => el('th', { text: h })))),
-    el('tbody', {}, rows),
-  ]));
+  return table(['素材', '所持', '必要', '不足'], rows, 'target-table');
 }
 
 // 素材 m を使う、t のほかの未完了の目標の名前

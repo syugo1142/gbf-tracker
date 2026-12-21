@@ -1,142 +1,259 @@
-/* 濃い灰色のテーマ。アクセントは青緑の1色だけにする（gbfdrop を参考にした） */
+/* 暗い灰色のテーマ。色は状態を表すのにだけ使う（不足は赤、素材がそろったら緑、進み具合と主な操作は青） */
 :root {
   /* ブラウザの入力欄やスクロールバーも暗い色で表示させる */
   color-scheme: dark;
   /* 文字と背景の明るさの差（コントラスト比）が 4.5 以上になる明るさにしている */
-  --bg: #1a1d21;    /* ページの外側 */
-  --main: #212529;  /* 本文の列 */
-  --card: #212529;
-  --tile: #2b3035;  /* 目標やタイル。枠線ではなく背景の明るさで区切る */
-  --field: #343a40; /* 入力欄。まわりより少し明るくして、凹んだ穴に見えないようにする */
-  --text: #dee2e6;
-  --muted: #adb5bd;
-  --border: #3d434a;
-  --accent: #4fc3d6;
-  --accent-text: #102a2f;
-  --gold: #d1a131;
-  --gold-light: #f2d27a;
-  --good: #7dcf9f;
-  --bad: #ef8f8f;
-  --good-bg: #24382e;
-  --done: #636b7d;  /* 完了済みの目標の左の線 */
+  --outside: #17181b;   /* ページの外側 */
+  --bg: #202226;        /* 本文の列 */
+  --surface: #26282d;   /* ヘッダーと表 */
+  --field: #1c1e22;     /* 入力欄 */
+  --text: #e8e8e6;
+  --muted: #aaaeb5;     /* 弱い文字 */
+  --border: #45484f;
+  --accent: #8db4e8;    /* 進み具合・主な操作・選んでいるタブ */
+  --on-accent: #111111; /* 青地のボタンの文字 */
+  --short: #f09a94;     /* 不足と削除 */
+  --short-bg: #34272a;  /* 不足している行 */
+  --ok: #8fd0aa;        /* 完了と素材OK */
+  --ok-bg: #24332b;     /* 素材がそろった行 */
 }
 
 * { box-sizing: border-box; }
 
+/* ページが短くても、本文の列を画面の下の端まで伸ばす（本文の列を縦に並べ、本文を伸ばす） */
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   margin: 0;
   /* Windows の游ゴシックは線が細く薄く見えるので、メイリオを先にする（Mac などはヒラギノ）。天井計算と同じ */
   font-family: "Meiryo", "Hiragino Sans", system-ui, sans-serif;
   color: var(--text);
   line-height: 1.6;
-  background-color: var(--bg);
+  background: var(--outside);
 }
+main { flex: 1 0 auto; }
+
+/* ヘッダー・本文・フッターは幅 960px の列にそろえ、列の左右に細い線を引く */
+.app-header, main, .app-footer {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+main { padding: 18px; }
+.app-footer { padding: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 
 /* ---------- ヘッダー ---------- */
+/* 画面の上に固定し、下に 2px の明るい線を引く */
 .app-header {
   position: sticky;
   top: 0;
   z-index: 2;
-  padding: 10px 16px;
-  background: var(--main);
-  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  border-bottom: 2px solid var(--text);
 }
-/* 本文の列（幅 960px、左右の余白 16px）と左端をそろえる */
-.app-header h1 { max-width: 928px; margin: 0 auto; font-size: 1.15rem; letter-spacing: .04em; }
+.header-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 18px; }
+.header-row h1 { margin: 0; font-size: 18px; }
+.header-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
 
 /* ---------- 知らせ（notice.ts） ---------- */
-/* 左に色の線を引いた箱。保存できなかったとき・データが読めなかったときは赤（warning）、直しただけのときは青緑 */
+/* 保存できなかったとき・データが読めなかったときの知らせ。赤い細い線で囲む */
 .notice {
-  margin: 0 0 16px;
+  margin: 0 0 18px;
   padding: 10px 12px;
-  background: var(--tile);
-  border-left: 4px solid var(--accent);
-  border-radius: 4px;
+  background: var(--short-bg);
+  border: 1px solid var(--short);
+  border-radius: 2px;
 }
-.notice.warning { border-left-color: var(--bad); }
 .notice p { margin: 0 0 8px; }
-/* ヘッダーの中の警告は、見出しと同じ列にそろえる */
-.app-header .notice { max-width: 928px; margin: 8px auto 0; }
+/* ヘッダーの中の警告はヘッダーの文字と左右の端をそろえる */
+.app-header .notice { margin: 0 18px 12px; }
 
-/* 本文とフッターは少し明るい灰色の列にし、左右に細い線を引く */
-main, .app-footer {
-  max-width: 960px;
-  margin: 0 auto;
-  background: var(--main);
-  border-left: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-}
-main { padding: 16px 16px 24px; }
-.app-footer { padding: 0 16px 32px; color: var(--muted); font-size: .85rem; }
+/* ---------- 見出しと説明 ---------- */
+h2 { margin: 0 0 4px; font-size: 16px; }
+.section { margin-bottom: 26px; }
+.desc, .hint, .empty { color: var(--muted); font-size: 13px; }
+.desc { margin: 0 0 10px; }
+.hint { margin: 0 0 10px; }
 
-/* ---------- 区切り（カード） ---------- */
-/* 箱で囲まず、見出しの下の線だけで区切る。金色は進捗バーにだけ使う（天井計算と同じ） */
-.card { margin-bottom: 28px; background: var(--card); }
-.card > h2, details.card > summary {
-  margin: 0 0 12px;
-  padding-bottom: 6px;
-  background: linear-gradient(90deg, var(--accent), transparent 70%) left bottom / 100% 2px no-repeat;
+/* ---------- 要約と目標の追加 ---------- */
+/* 要約は囲まずにふつうの文で出す。不足している素材の数は赤く少し大きく、そろった目標の数は緑にする */
+.lead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
 }
-.card h2 { font-size: 1.15rem; }
+.lead p { margin: 0; color: var(--muted); }
+.lead strong { color: var(--text); }
+.lack-num { color: var(--short); font-size: 20px; }
+.ready-num { color: var(--ok); font-weight: bold; }
+.add-panel { margin-bottom: 26px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
 
 /* ---------- 入力・ボタン ---------- */
-input, select, button {
-  font: inherit;
-  color: var(--text);
-  background: var(--field);
-  border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 7px 10px;
-}
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--card); }
-
-/* 入力欄は背景の明るさで見分けられるので枠を消し、ボタンだけ枠を残す */
-button {
-  cursor: pointer;
-  border-color: var(--border);
-  background: var(--card);
-  transition: background .15s, border-color .15s;
-}
-button:hover:not(:disabled) { border-color: var(--accent); }
-button[type="submit"], #export-btn {
+input, select, button { font: inherit; color: var(--text); border-radius: 2px; }
+input, select { padding: 6px 8px; background: var(--field); border: 1px solid var(--border); }
+button { padding: 7px 12px; background: var(--surface); border: 1px solid var(--text); cursor: pointer; }
+/* 主な操作（「目標を追加」と、目標を登録するボタン）だけを青地にする */
+button.primary, button[type="submit"] {
   background: var(--accent);
-  color: var(--accent-text);
   border-color: var(--accent);
+  color: var(--on-accent);
   font-weight: bold;
 }
-button[type="submit"]:hover:not(:disabled), #export-btn:hover { filter: brightness(1.1); }
-button:disabled { opacity: .45; cursor: not-allowed; }
-button.danger, .danger { color: var(--bad); }
-button.icon { padding: 4px 9px; }
+button.danger { color: var(--short); border-color: var(--border); }
+/* 押せないボタンは薄くするだけでなく枠を点線にする（色の違いが見分けにくくても、押せないと分かるように） */
+button:disabled { opacity: .5; border-style: dashed; cursor: not-allowed; }
+/* キーボードで操作しているときに、今どこにいるかを青い枠で示す */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 文字だけのボタン（「すべて開く」「すべて閉じる」） */
+.text-button { padding: 4px 6px; border: none; background: none; color: var(--muted); font-size: 13px; }
+.text-button:hover { color: var(--text); text-decoration: underline; }
+
+/* 素材名のボタン。ふつうの文字と見分けられるように、マウスを載せたときとキーボードで選んだときに下線を出す */
 button.link {
+  padding: 0;
   border: none;
   background: none;
-  padding: 0;
+  color: inherit;
   text-align: left;
-  font-weight: bold;
-  text-decoration: none;
   text-underline-offset: 3px;
 }
-button.link:hover { text-decoration: underline; }
+button.link:hover, button.link:focus-visible { text-decoration: underline; }
 
+/* プリセットから追加するフォーム */
+.inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-bottom: 12px; }
 #preset-form select { min-width: 0; }
 #preset-form select[name="group"] { flex: 1 1 180px; }
 #preset-form select[name="sub"] { flex: 1 1 120px; }
 #preset-form select[hidden] { display: none; }
 #preset-form select[name="preset"] { flex: 2 1 260px; }
 .count-label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
-#preset-form .count-label input { width: 70px; }
+.count-label input { width: 72px; }
 #preset-info a { color: var(--accent); }
-details { margin-top: 12px; }
-details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 
-.inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: flex-end; }
-
+/* 自分で素材を指定して登録するフォーム */
+.custom-target > summary { margin-bottom: 8px; color: var(--muted); cursor: pointer; }
 .req-row { display: flex; gap: 8px; margin-bottom: 8px; }
 .req-row .req-name { flex: 1; min-width: 0; }
 .req-row .req-qty { width: 90px; }
-
 .row-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- 表 ---------- */
+/* 表の上に 2px の明るい線を引く。画面が狭いときは、表の中だけを横にスクロールさせる */
+.table-wrap {
+  overflow-x: auto;
+  background: var(--surface);
+  border-top: 2px solid var(--text);
+  border-bottom: 1px solid var(--border);
+}
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+th { background: var(--bg); color: var(--muted); font-size: 13px; font-weight: normal; }
+tbody tr:last-child td { border-bottom: 0; }
+/* 数の列は右に寄せ、桁の幅をそろえる */
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 不足している行は薄い赤、素材がそろった行は薄い緑の背景にする */
+/* 色だけに頼らず、不足数と、素材名の前の「✓」でも分かるようにする */
+tr.short td { background: var(--short-bg); }
+tr.short .short-cell { color: var(--short); font-weight: bold; }
+tr.ok td { background: var(--ok-bg); color: var(--muted); }
+tr.ok .short-cell { color: var(--ok); font-weight: bold; }
+
+/* 素材名の欄（「✓」・名前・「共通」） */
+.mat-name { display: flex; align-items: baseline; gap: 6px; }
+.check { color: var(--ok); font-weight: bold; }
+.shared { color: var(--muted); font-size: 13px; cursor: help; }
+
+/* 所持数の入力欄と −・+。3つをつなげて1つの部品に見せる */
+.stepper { display: inline-flex; vertical-align: middle; }
+.stepper button { min-width: 34px; padding: 5px 8px; background: var(--bg); border: 1px solid var(--border); }
+.stepper button:first-child { border-radius: 2px 0 0 2px; }
+.stepper button:last-child { border-radius: 0 2px 2px 0; }
+.stepper input {
+  width: 72px;
+  padding: 5px 8px;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  /* −・+ があるので、入力欄の中の小さな上下の矢印は出さない（数字を入れる場所を広く取るため） */
+  appearance: textfield;
+}
+.stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { margin: 0; appearance: none; }
+
+/* 「1周平均・削除」の折りたたみ（全素材の合計の表の下） */
+.mat-settings { margin-top: 10px; }
+.mat-settings > summary { margin-bottom: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.settings-table input { width: 90px; text-align: right; }
+.settings-table button { padding: 3px 10px; font-size: 13px; }
+
+/* ---------- 進捗バー ---------- */
+/* 高さ 6px の青一色。割合の数も横に出す */
+.progress { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.bar { flex: 1; height: 6px; background: var(--border); }
+.bar-fill { height: 100%; background: var(--accent); }
+.progress-num { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- 目標の一覧 ---------- */
+.list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 10px; }
+/* 分類のタブ。選んでいるタブは塗りつぶさずに青い文字と青い下線で示す */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-right: auto; }
+.tab {
+  padding: 2px 0;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+}
+.tab[aria-pressed="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: bold; }
+.tab-count { margin-left: 4px; font-size: 13px; }
+
+/* 「すべて」のタブで出す分類の見出し（「キャラ 3件」など） */
+.target-group { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 6px; color: var(--muted); font-size: 13px; }
+.target-group:first-child { margin-top: 0; }
+.target-group-count { font-weight: normal; }
+
+/* 目標1つ分。囲まずに上の線と余白で区切る。並びの最初の目標の上は 2px の明るい線にする */
+.target { padding: 14px 0 4px; border-top: 1px solid var(--border); }
+.target-group + .target, #target-list > .target:first-child, .done-list > summary + .target { border-top: 2px solid var(--text); }
+.target > summary { list-style: none; cursor: pointer; }
+.target > summary::-webkit-details-marker { display: none; }
+/* 見出しは、目標名と状態が入りきらなければ、状態を次の行に回す */
+.target-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; }
+.target-name { font-size: 16px; }
+.target-name::before { content: '▸'; display: inline-block; width: 1.2em; color: var(--muted); }
+.target[open] > summary .target-name::before { content: '▾'; }
+.target-status { display: inline-flex; gap: 1em; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.status-short { color: var(--short); }
+.status-ok { color: var(--ok); }
+.target-body { padding-top: 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+/* 削除は右の端に離して置く（ほかのボタンと間違えて押さないように） */
+.actions .danger { margin-left: auto; }
+.done-items { margin: 0; padding-left: 1.2em; }
+.done-items li { margin: 2px 0; }
+
+/* 完了済みの目標の折りたたみ */
+.done-list { margin-top: 18px; }
+.done-list > summary { margin-bottom: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+
+/* ---------- バックアップと同期（折りたたみ） ---------- */
+.foldout { padding: 12px 0; border-top: 1px solid var(--border); }
+.foldout > summary { color: var(--accent); cursor: pointer; }
+.foldout > summary h2 { display: inline; margin: 0; }
+.foldout[open] > summary { margin-bottom: 10px; }
+.foldout p { margin: 0 0 10px; }
 
 /* 同期コードは 43 文字あるので、入力欄を横いっぱいに広げる */
 .sync-code-label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 320px; min-width: 0; color: var(--muted); }
@@ -145,138 +262,15 @@ details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 .sync-list { margin: 0 0 12px; padding-left: 1.5em; }
 .sync-list li { margin: 4px 0; }
 
-/* ---------- 表 ---------- */
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; }
-th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
-th { color: var(--muted); font-weight: normal; font-size: .85rem; }
-tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.short .short-cell { color: var(--bad); font-weight: bold; }
-.ok .short-cell { color: var(--good); font-weight: bold; }
-input.num { width: 80px; }
-
-.stepper { display: flex; align-items: center; gap: 4px; }
-.stepper button { width: 30px; height: 30px; padding: 0; }
-
-.empty, .hint { color: var(--muted); font-size: .95rem; }
-
-/* ---------- 目標リスト ---------- */
-#target-list { margin-top: 8px; display: grid; gap: 6px; }
-.target-group {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 8px 0 0;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border);
-  font-size: .95rem;
-  color: var(--muted);
-}
-.target-group-count { font-size: .8rem; font-weight: normal; }
-.list-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
-.list-tools button { font-size: .85rem; padding: 4px 12px; }
-
-/* 分類のタブ。左に寄せ、「すべて開く」などは右に残す */
-.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-right: auto; }
-.list-tools .tab { font-size: .95rem; padding: 4px 14px; }
-.tab-count { margin-left: 6px; font-size: .8rem; color: var(--muted); }
-.tab[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: bold; }
-.tab[aria-pressed="true"] .tab-count { color: inherit; }
-
-.target {
-  margin: 0;
-  border-left: 4px solid var(--accent);
-  border-radius: 6px;
-  background: var(--tile);
-  overflow: hidden;
-}
-.target > summary {
-  margin: 0;
-  padding: 8px 12px;
-  color: var(--text);
-  list-style: none;
-}
-.target > summary:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.target > summary::-webkit-details-marker { display: none; }
-.target > summary .target-head strong::before {
-  content: '▸';
-  display: inline-block;
-  width: 1em;
-  color: var(--muted);
-  transition: transform .15s;
-}
-.target[open] > summary .target-head strong::before { transform: rotate(90deg); }
-.target-body { padding: 0 14px 14px; border-top: 1px solid var(--border); }
-.target.ready { border-left-color: var(--good); }
-.target.ready > summary { background: var(--good-bg); }
-/* 完了済みは半透明にすると文字が薄くなるので、背景の色で区別する */
-.target.done { border-left-color: var(--done); background: var(--field); }
-.target-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-.bar.small { height: 6px; margin: 8px 0 0; }
-.target-table { margin-top: 8px; }
-.done-items { margin: 8px 0; padding-left: 4px; list-style: none; }
-.done-items li { margin: 4px 0; }
-.done-list { margin-top: 8px; }
-.done-list > summary { margin-bottom: 8px; }
-.done-list .target { margin-bottom: 8px; }
-
-.badge {
-  font-size: .78rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 1px 10px;
-  white-space: nowrap;
-  background: var(--field);
-}
-.target.ready .badge { color: var(--good); border-color: var(--good); background: var(--card); font-weight: bold; }
-.badge.shared { color: var(--accent); border-color: var(--accent); background: none; cursor: help; }
-
-/* 全素材の合計（折りたたみ） */
-/* 素材ごとのタイルを、画面の幅に合わせて何列かに並べる */
-.mat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
-.mat-tile { display: grid; gap: 8px; align-content: start; padding: 10px 12px; border-radius: 6px; background: var(--tile); }
-.mat-tile .mat-label { flex: 1; min-width: 0; }
-.mat-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
-/* いちばん大事な「あと何個足りないか」を大きく出す */
-.mat-short { display: flex; flex-direction: column; line-height: 1.15; }
-.mat-short-label { font-size: .8rem; color: var(--muted); }
-.mat-short-num { font-size: 1.8rem; font-weight: bold; color: var(--bad); font-variant-numeric: tabular-nums; }
-.mat-done { padding-bottom: 6px; font-weight: bold; color: var(--good); }
-.mat-tile:not(.ok) .mat-done { font-weight: normal; color: var(--muted); }
-.mat-owned { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.mat-sub { margin: 0; font-size: .85rem; color: var(--muted); }
-.mat-more { margin: 0; padding-top: 8px; border-top: 1px solid var(--border); }
-.mat-more > summary { margin: 0; font-size: .85rem; }
-.mat-more[open] > summary { margin-bottom: 8px; }
-.mat-field { display: flex; align-items: center; gap: 8px; }
-.mat-field-label { flex: none; color: var(--muted); font-size: .8rem; }
-.mat-delete { margin-left: auto; font-size: .85rem; padding: 2px 10px; }
-
-details.card { margin-top: 0; }
-details.card > summary { color: var(--text); }
-details.card > summary h2 { display: inline; margin: 0; }
-
-/* ---------- 進捗バー ---------- */
-.bar {
-  height: 14px;
-  background: var(--field);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  overflow: hidden;
-  margin: 6px 0;
-}
-.bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--gold), var(--gold-light));
-  transition: width .25s;
-}
-
-/* ---------- 素材名（全素材の合計のタイルと、目標の中の表） ---------- */
-.mat-name { display: flex; align-items: center; gap: 10px; }
-.mat-label { display: flex; flex-direction: column; align-items: flex-start; }
-
 /* ---------- スマホ ---------- */
 @media (max-width: 600px) {
-  main { padding: 14px 12px 32px; }
+  main { padding: 14px; }
+  .header-row { padding: 12px 14px; }
+  .app-header .notice { margin: 0 14px 12px; }
+  .app-footer { padding: 14px; }
+  .lead { flex-direction: column; align-items: flex-start; }
+  .stepper input { width: 62px; }
+  th, td { padding: 8px; }
+  /* 素材名は折り返して、横にスクロールしなくても不足の列まで見えるようにする */
+  td:first-child { min-width: 6em; white-space: normal; }
 }
