@@ -42,7 +42,7 @@ function readOk(data: unknown): AppState {
   return result.state;
 }
 
-// データ全体を断る（invalid）ことを確かめる。message は、落ちたときにどのデータかを示す
+// データ全体を断る（invalid）ことを確かめる。message は落ちたときにどのデータかを示す
 function assertInvalid(data: unknown, message: string): void {
   assert.deepEqual(normalizeState(data), { ok: false, reason: 'invalid' }, message);
 }
@@ -56,7 +56,7 @@ function withTargets(targets: unknown[]): unknown {
 }
 
 describe('読み込めるデータ', () => {
-  test('正しいデータは、内容を変えずにそのまま通る（書き出して読み込むと、同じデータに戻る）', () => {
+  test('正しいデータは内容を変えずにそのまま通る（書き出して読み込むと、同じデータに戻る）', () => {
     const state = readOk(sample());
     assert.deepEqual(state, sample());
     // 書き出す JSON の文字も同じ（項目の並びも変わらない）
@@ -115,7 +115,7 @@ describe('データの版', () => {
   });
 });
 
-describe('形の違うデータは、全体を断る', () => {
+describe('形の違うデータは全体を断る', () => {
   test('このツールのデータでないもの（オブジェクトでない、素材と目標が両方とも配列でない）', () => {
     const { materials, targets } = sample();
     const cases: unknown[] = [
@@ -250,7 +250,7 @@ describe('localStorage からの読み込み（loadState）', () => {
     assert.equal(localStorage.getItem(BACKUP_KEY), null);
   });
 
-  test('画像の付いた古いデータは、画像を外して読み、次に保存すると保存データから画像が消える', () => {
+  test('画像の付いた古いデータは画像を外して読み、次に保存すると保存データから画像が消える', () => {
     const raw = JSON.stringify(oldDataWithIcons());
     localStorage.setItem(KEY, raw);
     const { state, issue } = loadState();
@@ -265,7 +265,7 @@ describe('localStorage からの読み込み（loadState）', () => {
     assert.deepEqual(loadState().state, state);
   });
 
-  test('形の違うデータは、元の文字列を控えに残して空の状態で始め、空の状態をすぐには保存しない', () => {
+  test('形の違うデータは元の文字列を控えに残して空の状態で始め、空の状態をすぐには保存しない', () => {
     const raw = JSON.stringify({ ...sample(), materials: [...sample().materials, 'こわれた'] });
     localStorage.setItem(KEY, raw);
     const { state, issue } = loadState();
@@ -275,7 +275,7 @@ describe('localStorage からの読み込み（loadState）', () => {
     assert.equal(localStorage.getItem(KEY), raw);
   });
 
-  test('JSON として読めないデータも、控えに残して空の状態で始める', () => {
+  test('JSON として読めないデータも控えに残して空の状態で始める', () => {
     localStorage.setItem(KEY, '{"materials": [');
     const { state, issue } = loadState();
     assert.deepEqual(state, EMPTY);
@@ -293,7 +293,7 @@ describe('localStorage からの読み込み（loadState）', () => {
     assert.equal(localStorage.getItem(BACKUP_KEY), raw);
   });
 
-  test('控えを残せなくても、元のデータは上書きしない（知らせで、控えを残せなかったと伝える）', () => {
+  test('控えを残せなくても、元のデータは上書きしない（知らせで控えを残せなかったと伝える）', () => {
     const raw = JSON.stringify({ ...sample(), materials: 'こわれた' });
     // 元のデータは入るが、控えを入れるとあふれる大きさにする
     globalThis.localStorage = memoryStorage(KEY.length + raw.length + 10);

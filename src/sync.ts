@@ -194,7 +194,7 @@ async function push(): Promise<void> {
   setBusy(true);
   status.textContent = '送っています…';
   try {
-    // この端末のデータを、そのまま送る
+    // この端末のデータをそのまま送る
     const body = app.state;
     const known = loadVersion(code);
     let res = await request('PUT', code, body, versionCondition(known));

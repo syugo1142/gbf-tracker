@@ -69,7 +69,7 @@ describe('完了したときの消費と取り消し', () => {
 });
 
 describe('素材をまとめる', () => {
-  test('所持数を足し、1周平均は、まとめる先になければ使う', () => {
+  test('所持数を足し、1周平均はまとめる先になければ使う', () => {
     const to: Material = { id: 'a', name: 'A', owned: 3, perRun: 0 };
     mergeMaterialValues(to, { id: 'b', name: 'A', owned: 4, perRun: 1.5 });
     assert.deepEqual(to, { id: 'a', name: 'A', owned: 7, perRun: 1.5 });

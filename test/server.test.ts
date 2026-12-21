@@ -175,7 +175,7 @@ describe('断る場合', () => {
     }
   });
 
-  // /api/hello は、動いているかを確かめるためだけの場所だったので、2026-12-21 に外した
+  // /api/hello は動いているかを確かめるためだけの場所だったので、2026-12-21 に外した
   test('メニューにない場所は 404（外した /api/hello も）', async () => {
     for (const path of ['/api/nothing', '/api/hello']) {
       const res = await worker.fetch(path);

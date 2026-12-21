@@ -109,7 +109,7 @@ function readMaterial(item: unknown): Material | null {
 }
 
 // 目標の一覧を確かめる。形が違う目標や、ID が前の目標と同じ目標が1つでもあれば null
-// materials は確かめ終わった素材の一覧（目標の中の素材の行が、この中の素材を指しているかを見る）
+// materials は確かめ終わった素材の一覧（目標の中の素材の行がこの中の素材を指しているかを見る）
 function readTargets(value: unknown, materials: Material[]): Target[] | null {
   if (!Array.isArray(value) || value.length > MAX_TARGETS) return null;
   const materialIds = new Set(materials.map((m) => m.id));
@@ -131,7 +131,7 @@ function readTarget(item: unknown, materialIds: Set<string>): Target | null {
   if (!isId(id) || !isName(name) || typeof done !== 'boolean') return null;
   const reqs = readReqs(item.reqs, materialIds);
   if (!reqs) return null;
-  // 分類がない古い目標は受け付ける（そのときは、名前から決める今までの動きに任せる）
+  // 分類がない古い目標は受け付ける（そのときは名前から決める今までの動きに任せる）
   if (category === undefined) return { id, name, done, reqs };
   if (!isCategory(category)) return null;
   return { id, name, category, done, reqs };
