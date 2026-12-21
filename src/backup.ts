@@ -1,6 +1,6 @@
 // バックアップ: データを JSON ファイルに書き出す・読み込む、全データを削除する
 import { el, byId } from './util.ts';
-import { defaultState, describeRepairs, hasRepairs, normalizeState, nothingReadable, removeBackup } from './storage.ts';
+import { defaultState, normalizeState, removeBackup } from './storage.ts';
 import { app } from './app.ts';
 
 // ファイル選択欄は見た目を整えにくいので隠し、キーボードでも押せる普通のボタンから開く
@@ -53,20 +53,15 @@ async function importJson(): Promise<void> {
     alert('JSONの読み込みに失敗しました（JSON の形になっていません）');
     return;
   }
-  // 上書きしてよいかを聞く前に確かめ、読めないところがあれば、そのことも一緒に聞く
+  // 上書きしてよいかを聞く前に、形を確かめる。1か所でも形が違えば、読み込まない（今のデータはそのまま）
   const result = normalizeState(data);
   if (!result.ok) {
     alert(result.reason === 'newer'
       ? 'このファイルは、このページより新しい版で書き出されたため読み込めません。ページを読み込み直してから、もう一度お試しください'
-      : 'このファイルは、グラブル素材管理のデータではないため読み込めません');
+      : 'このファイルは読み込めません。グラブル素材管理のデータでないか、データの一部の形が違っています');
     return;
   }
-  if (nothingReadable(result.state, result.repairs)) {
-    alert('このファイルには、読めるデータがありませんでした');
-    return;
-  }
-  const note = hasRepairs(result.repairs) ? `読み込んだデータのうち、${describeRepairs(result.repairs)}。\n\n` : '';
-  if (!confirm(`${note}現在のデータを読み込んだデータで上書きしますか？`)) return;
+  if (!confirm('現在のデータを読み込んだデータで上書きしますか？')) return;
   const before = app.state;
   app.state = result.state;
   // 保存できなかったら、元に戻して知らせる（読み込み直すと、読み込んだデータが消えてしまうため）

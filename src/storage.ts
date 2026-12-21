@@ -1,5 +1,4 @@
 // 保存データの形（型）と確かめ方、localStorage への保存・読み込み
-import { mergeMaterialValues, mergeReqs } from './calc.ts';
 
 // ---------- 保存データの形 ----------
 
@@ -51,221 +50,108 @@ export function defaultState(): AppState {
 
 // ---------- 読み込んだデータを確かめる ----------
 
-// 読み込むデータの上限。壊れた・悪意のある JSON を読み込んでも、画面が固まらないようにする
+// 読み込むデータの上限。大きすぎる JSON を読み込んで、画面が固まらないようにする
 // どれも、ふつうに使って届く数より十分大きくしている（プリセットの素材は 337 種類、1つのプリセットの素材は最大 59 種類）
-// テスト（test/storage.test.ts）でも使うので export する
+// 画面（tracker.ts）とテスト（test/storage.test.ts）でも使うので export する
 export const MAX_MATERIALS = 1000;
 export const MAX_TARGETS = 1000;
 export const MAX_REQS = 100;             // 1つの目標の中の素材の種類
-export const MAX_ID_LENGTH = 100;        // ID（uid() で作る ID は 14 文字）。超えたものは、壊れたデータとして外す
-export const MAX_NAME_LENGTH = 200;      // 素材名・目標名。超えた分は切る
+export const MAX_ID_LENGTH = 100;        // ID（uid() で作る ID は 14 文字）
+export const MAX_NAME_LENGTH = 200;      // 素材名・目標名
 
-// 知っている項目。ほかの項目は外す（型の項目を変えたら、ここも変える）
-// spark は、天井計算の値を入れていた古いデータの項目（loadState が先に天井計算のキーへ移すので、外しても数えない）
-// icon は、素材の画像を登録できたころの古いデータの項目（2026-12-21 に画像の登録をやめた。外しても数えない）
-const STATE_KEYS = ['schemaVersion', 'materials', 'targets', 'spark'];
-const MATERIAL_KEYS = ['id', 'name', 'owned', 'perRun', 'icon'];
-const TARGET_KEYS = ['id', 'name', 'category', 'done', 'reqs'];
-const REQ_KEYS = ['materialId', 'qty'];
-
-// 確かめたときに外した・直した数（読み込んだ人に知らせるために数える）
-export interface Repairs {
-  materials: number; // 外した素材
-  targets: number;   // 外した目標
-  reqs: number;      // 外した、目標の中の素材の行
-  fixes: number;     // 直したところ（形の違う数を 0 にした、重複をまとめた、知らない項目を外した など）
-}
-
-// 確かめた結果。ok が false のときは読み込まない
-// newer: このページより新しい版のデータ。invalid: このツールのデータの形ではない
+// 確かめた結果。ok が false のときは、データ全体を読み込まない
+// newer: このページより新しい版のデータ。invalid: 決めた形になっていない（このツールのデータでない、一部の形が違う など）
 export type NormalizeResult =
-  | { ok: true; state: AppState; repairs: Repairs }
+  | { ok: true; state: AppState }
   | { ok: false; reason: 'newer' | 'invalid' };
 
-// 読み込んだデータ（JSON.parse の結果。どんな形か分からないので unknown）を確かめ、保存データの形にそろえる
-// 全部を捨てずに、読めるところは残し、読めないところだけを外したり直したりして、その数を repairs で返す
+// 読み込んだデータ（JSON.parse の結果。どんな形か分からないので unknown）が、保存データの形になっているかを確かめる
+// 1か所でも形が違えば、全体を読み込まない（読めるところだけを使ったり、形を直したりはしない）
+// 知らない項目（素材の画像を登録できたころの icon など）は、確かめずに外す
 // 正しいデータは、内容を変えずにそのまま返す（書き出して読み込むと、同じデータに戻る）
 export function normalizeState(data: unknown): NormalizeResult {
   if (!isRecord(data)) return { ok: false, reason: 'invalid' };
   // 版は、形を確かめるより先に見る（新しい版では、項目の名前が変わっているかもしれないため）
-  const version = checkVersion(data.schemaVersion);
-  if (version === 'newer') return { ok: false, reason: 'newer' };
-  // 素材も目標も配列でなければ、このツールのデータではない（天井計算の JSON を選んだ、など）
-  if (!Array.isArray(data.materials) && !Array.isArray(data.targets)) return { ok: false, reason: 'invalid' };
-
-  const repairs: Repairs = { materials: 0, targets: 0, reqs: 0, fixes: 0 };
-  if (version === 'fixed') repairs.fixes++;
-  repairs.fixes += countUnknownKeys(data, STATE_KEYS);
-  const { materials, idMap } = normalizeMaterials(listOf(data.materials, repairs), repairs);
-  const targets = normalizeTargets(listOf(data.targets, repairs), idMap, repairs);
-  return { ok: true, state: { schemaVersion: SCHEMA_VERSION, materials, targets }, repairs };
+  const version = data.schemaVersion;
+  if (isInteger(version) && version > SCHEMA_VERSION) return { ok: false, reason: 'newer' };
+  // 版がない（版を付ける前のデータ）か、このページと同じ版のときだけ読む
+  if (version !== undefined && version !== SCHEMA_VERSION) return { ok: false, reason: 'invalid' };
+  const materials = readMaterials(data.materials);
+  if (!materials) return { ok: false, reason: 'invalid' };
+  const targets = readTargets(data.targets, materials);
+  if (!targets) return { ok: false, reason: 'invalid' };
+  return { ok: true, state: { schemaVersion: SCHEMA_VERSION, materials, targets } };
 }
 
-// 外した・直したものがあるか
-export function hasRepairs(r: Repairs): boolean {
-  return r.materials + r.targets + r.reqs + r.fixes > 0;
-}
-
-// 素材も目標も、読めるものが1つもなかったか（あったものを全部外した）。JSON や同期のデータの読み込みを断るのに使う
-export function nothingReadable(state: AppState, r: Repairs): boolean {
-  return state.materials.length === 0 && state.targets.length === 0 && r.materials + r.targets > 0;
-}
-
-// 外した・直した数を、知らせる文にする（例:「読めなかった素材 1 件・目標 2 件を外し、ほかに 3 か所を直しました」）
-export function describeRepairs(r: Repairs): string {
-  const dropped = [
-    countLabel('素材', r.materials, '件'),
-    countLabel('目標', r.targets, '件'),
-    countLabel('目標の中の素材', r.reqs, '行'),
-  ].filter((text) => text !== '');
-  if (dropped.length === 0) return `形の違う値や重複など ${r.fixes} か所を直しました`;
-  const head = `読めなかった${dropped.join('・')}を外し`;
-  if (r.fixes === 0) return `${head}ました`;
-  return `${head}、ほかに ${r.fixes} か所を直しました`;
-}
-
-// 「素材 2 件」のような文字。0 なら空
-function countLabel(what: string, count: number, unit: string): string {
-  return count > 0 ? `${what} ${count} ${unit}` : '';
-}
-
-// 版を確かめる。ok: 読める版（版がないのは版 1）、newer: このページより新しい版、fixed: 版の形が違う（版 1 として読む）
-function checkVersion(value: unknown): 'ok' | 'newer' | 'fixed' {
-  if (value === undefined || value === SCHEMA_VERSION) return 'ok';
-  if (typeof value === 'number' && Number.isInteger(value) && value > SCHEMA_VERSION) return 'newer';
-  return 'fixed';
-}
-
-// 素材を確かめる
-// 外した素材とまとめた素材の ID も、残した素材の ID に結びつけて idMap に入れる（目標の中の素材を、この表で探し直す）
-function normalizeMaterials(list: unknown[], repairs: Repairs): { materials: Material[]; idMap: Map<string, string> } {
+// 素材の一覧を確かめる。形が違う素材や、ID か名前が前の素材と同じ素材が1つでもあれば null
+function readMaterials(value: unknown): Material[] | null {
+  if (!Array.isArray(value) || value.length > MAX_MATERIALS) return null;
   const materials: Material[] = [];
-  const idMap = new Map<string, string>();    // 素材 ID → 残した素材の ID
-  const byName = new Map<string, Material>(); // 素材名 → 残した素材
-  for (const item of list) {
-    const read = toMaterial(item);
-    // 読めない素材と、前に同じ ID があった素材は外す
-    if (!read || idMap.has(read.material.id)) {
-      repairs.materials++;
-      continue;
-    }
-    const { material, fixes } = read;
-    // 前に同じ名前の素材があれば、そちらにまとめる（素材の名前の移行と同じく、所持数を足す）
-    const same = byName.get(material.name);
-    if (same) {
-      mergeMaterialValues(same, material);
-      idMap.set(material.id, same.id);
-      repairs.fixes += fixes + 1;
-      continue;
-    }
-    if (materials.length >= MAX_MATERIALS) {
-      repairs.materials++;
-      continue;
-    }
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const item of value) {
+    const material = readMaterial(item);
+    if (!material || ids.has(material.id) || names.has(material.name)) return null;
+    ids.add(material.id);
+    names.add(material.name);
     materials.push(material);
-    idMap.set(material.id, material.id);
-    byName.set(material.name, material);
-    repairs.fixes += fixes;
   }
-  return { materials, idMap };
+  return materials;
 }
 
-// 素材1つ分を確かめる。ID か名前が読めなければ null（外す）
-// 数は直せるので直し、直したところの数を fixes で返す
-function toMaterial(item: unknown): { material: Material; fixes: number } | null {
+// 素材1つ分を確かめる。所持数は 0 以上の整数、1周平均は 0 以上の数（小数も使う）。形が違えば null
+function readMaterial(item: unknown): Material | null {
   if (!isRecord(item)) return null;
-  const id = toId(item.id);
-  const name = toName(item.name);
-  if (id === null || name === null) return null;
-  const material: Material = { id, name, owned: toCount(item.owned), perRun: toRate(item.perRun) };
-
-  let fixes = countUnknownKeys(item, MATERIAL_KEYS);
-  if (name !== item.name) fixes++;
-  if (material.owned !== item.owned) fixes++;
-  if (material.perRun !== item.perRun) fixes++;
-  return { material, fixes };
+  const { id, name, owned, perRun } = item;
+  if (!isId(id) || !isName(name)) return null;
+  if (!isInteger(owned) || owned < 0 || !isFiniteNumber(perRun) || perRun < 0) return null;
+  return { id, name, owned, perRun };
 }
 
-// 目標を確かめる。idMap は、素材 ID → 残した素材の ID の表（normalizeMaterials が作る）
-function normalizeTargets(list: unknown[], idMap: Map<string, string>, repairs: Repairs): Target[] {
+// 目標の一覧を確かめる。形が違う目標や、ID が前の目標と同じ目標が1つでもあれば null
+// materials は確かめ終わった素材の一覧（目標の中の素材の行が、この中の素材を指しているかを見る）
+function readTargets(value: unknown, materials: Material[]): Target[] | null {
+  if (!Array.isArray(value) || value.length > MAX_TARGETS) return null;
+  const materialIds = new Set(materials.map((m) => m.id));
   const targets: Target[] = [];
   const ids = new Set<string>();
-  for (const item of list) {
-    const read = toTarget(item, idMap);
-    // 読めない目標と、前に同じ ID があった目標と、上限を超えた目標は外す
-    if (!read || ids.has(read.target.id) || targets.length >= MAX_TARGETS) {
-      repairs.targets++;
-      continue;
-    }
-    targets.push(read.target);
-    ids.add(read.target.id);
-    repairs.fixes += read.fixes;
-    repairs.reqs += read.droppedReqs;
+  for (const item of value) {
+    const target = readTarget(item, materialIds);
+    if (!target || ids.has(target.id)) return null;
+    ids.add(target.id);
+    targets.push(target);
   }
   return targets;
 }
 
-// 目標1つ分を確かめる。ID か名前が読めなければ null（外す）
-function toTarget(item: unknown, idMap: Map<string, string>): { target: Target; fixes: number; droppedReqs: number } | null {
+// 目標1つ分を確かめる。形が違えば null
+function readTarget(item: unknown, materialIds: Set<string>): Target | null {
   if (!isRecord(item)) return null;
-  const id = toId(item.id);
-  const name = toName(item.name);
-  if (id === null || name === null) return null;
-  const category = toCategory(item.category);
-  const reqs = toReqs(item.reqs, idMap);
-  const target: Target = {
-    id,
-    name,
-    // 分類は、決まった3つのどれかのときだけ入れる（ないときは、名前から決める今までの動きに任せる）
-    ...(category ? { category } : {}),
-    // 真偽値でなければ、未完了にする
-    done: item.done === true,
-    reqs: reqs.list,
-  };
-
-  let fixes = countUnknownKeys(item, TARGET_KEYS) + reqs.fixes;
-  if (name !== item.name) fixes++;
-  if (category !== item.category) fixes++;
-  if (target.done !== item.done) fixes++;
-  return { target, fixes, droppedReqs: reqs.dropped };
+  const { id, name, category, done } = item;
+  if (!isId(id) || !isName(name) || typeof done !== 'boolean') return null;
+  const reqs = readReqs(item.reqs, materialIds);
+  if (!reqs) return null;
+  // 分類がない古い目標は受け付ける（そのときは、名前から決める今までの動きに任せる）
+  if (category === undefined) return { id, name, done, reqs };
+  if (!isCategory(category)) return null;
+  return { id, name, category, done, reqs };
 }
 
 // 目標の中の素材の行を確かめる
-// 残した素材を指していない行と、個数が 1 未満の行は外し（dropped）、同じ素材の行は1行にまとめる
-function toReqs(value: unknown, idMap: Map<string, string>): { list: Requirement[]; dropped: number; fixes: number } {
-  if (!Array.isArray(value)) return { list: [], dropped: 0, fixes: 1 };
-  const rows: Requirement[] = [];
-  let dropped = 0;
-  let fixes = 0;
+// どの行も、素材の一覧にある素材を指し、必要数は 1 以上の整数。同じ素材の行が2つあってもいけない。形が違えば null
+function readReqs(value: unknown, materialIds: Set<string>): Requirement[] | null {
+  if (!Array.isArray(value) || value.length > MAX_REQS) return null;
+  const reqs: Requirement[] = [];
+  const used = new Set<string>();
   for (const item of value) {
-    const read = toReq(item, idMap);
-    if (!read) {
-      dropped++;
-      continue;
-    }
-    rows.push(read.req);
-    fixes += read.fixes;
+    if (!isRecord(item)) return null;
+    const { materialId, qty } = item;
+    if (typeof materialId !== 'string' || !materialIds.has(materialId) || used.has(materialId)) return null;
+    if (!isInteger(qty) || qty < 1) return null;
+    used.add(materialId);
+    reqs.push({ materialId, qty });
   }
-  const list = mergeReqs(rows);
-  // まとめた行の数も、直したと数える
-  fixes += rows.length - list.length;
-  if (list.length > MAX_REQS) {
-    dropped += list.length - MAX_REQS;
-    list.length = MAX_REQS;
-  }
-  return { list, dropped, fixes };
-}
-
-// 目標の中の素材1行分を確かめる。素材が見つからないか、個数が 1 未満なら null（外す）
-// まとめた素材を指していれば、まとめた先の素材を指すように直す（これは素材をまとめたときに数えたので、数えない）
-function toReq(item: unknown, idMap: Map<string, string>): { req: Requirement; fixes: number } | null {
-  if (!isRecord(item)) return null;
-  const materialId = typeof item.materialId === 'string' ? idMap.get(item.materialId) : undefined;
-  const qty = toQty(item.qty);
-  if (materialId === undefined || qty === null) return null;
-  let fixes = countUnknownKeys(item, REQ_KEYS);
-  if (qty !== item.qty) fixes++;
-  return { req: { materialId, qty }, fixes };
+  return reqs;
 }
 
 // ---------- 値1つ分の確かめ方 ----------
@@ -275,69 +161,48 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// 配列ならそのまま、なければ空の配列にする。配列でない値が入っていたら、直したと数える
-function listOf(value: unknown, repairs: Repairs): unknown[] {
-  if (Array.isArray(value)) return value;
-  if (value !== undefined) repairs.fixes++;
-  return [];
+// ID: 空でない文字列で、長すぎない
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= MAX_ID_LENGTH;
 }
 
-// 知っている項目のほかにある項目の数（読み込むときに外すので、直したと数える）
-function countUnknownKeys(item: Record<string, unknown>, known: string[]): number {
-  return Object.keys(item).filter((key) => !known.includes(key)).length;
+// 名前: 空でない文字列で、長すぎない
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH;
 }
 
-// ID: 空でない文字列。長すぎるものは、壊れたデータとして読まない（null）
-function toId(value: unknown): string | null {
-  if (typeof value !== 'string' || value.trim() === '' || value.length > MAX_ID_LENGTH) return null;
-  return value;
+// 整数か（"12" のような文字や、小数・無限大は違う）
+function isInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value);
 }
 
-// 名前: 空でない文字列。長すぎる分は切る。読めなければ null
-function toName(value: unknown): string | null {
-  if (typeof value !== 'string' || value.trim() === '') return null;
-  return value.slice(0, MAX_NAME_LENGTH);
+// ふつうの数か（"12" のような文字や、無限大・NaN は違う）
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
-// 所持数: 0 以上の整数。小数は切り捨て、マイナス・数でないもの（無限大や、"12" のような文字も）は 0
-function toCount(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 0;
-  return Math.floor(value);
-}
-
-// 1周平均: 0 以上の数（小数のまま）。マイナス・数でないものは 0
-function toRate(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 0;
-  return value;
-}
-
-// 必要数: 1 以上の整数。小数は切り捨て、1 未満・数でないものは null（その行を外す）
-function toQty(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-  const qty = Math.floor(value);
-  return qty >= 1 ? qty : null;
-}
-
-// 分類: 決まった3つのどれかのときだけ残す（undefined）
-function toCategory(value: unknown): Category | undefined {
-  return CATEGORIES.find((c) => c === value);
+// 分類: 決まった3つのどれかか
+function isCategory(value: unknown): value is Category {
+  return CATEGORIES.some((c) => c === value);
 }
 
 // ---------- localStorage ----------
 
 // localStorage のキー。変えると、使っている人のデータが読めなくなるので変えない
 const KEY = 'gbf-tools-v1';
-// 読めないところがあったときに、元の文字列を残しておくキー（全データを削除すると消える）
+// 読み込めなかったときに、元の文字列を残しておくキー（全データを削除すると消える）
 export const BACKUP_KEY = 'gbf-tools-v1-backup';
 // 天井計算（gbf-tenjou-keisan）が使うキー
 const SPARK_KEY = 'gbf-spark-v1';
 
-// 保存データを読み込んだときに見つけたこと。画面の上で知らせる（notice.ts）
-// newer: このページより新しい版のデータ。invalid: 壊れていて読めない。repaired: 一部を外したり直したりした
+// 保存データを読み込めなかったこと。画面の上で知らせる（notice.ts）
+// kind は newer: このページより新しい版のデータ、invalid: 壊れていて読めない
 // raw は元の文字列、backedUp は元の文字列を控えのキーに残せたか
-export type LoadIssue =
-  | { kind: 'newer' | 'invalid'; raw: string; backedUp: boolean }
-  | { kind: 'repaired'; raw: string; backedUp: boolean; repairs: Repairs };
+export interface LoadIssue {
+  kind: 'newer' | 'invalid';
+  raw: string;
+  backedUp: boolean;
+}
 
 export interface LoadResult {
   state: AppState;
@@ -345,7 +210,9 @@ export interface LoadResult {
 }
 
 // localStorage から読み込む
-// 読めないところがあれば、元の文字列を控えのキーに残してから、読めるところだけを使い、そのことを issue で返す
+// 読み込めなければ、元の文字列を控えのキーに残して空の状態で始め、そのことを issue で返す
+// 古いデータの画像（icon）のような知らない項目は、読み込んだ状態からは外れるが、ここでは保存し直さない
+// （次に何かを変えて保存したときに、外れた形で保存される）
 export function loadState(): LoadResult {
   let raw: string | null;
   try {
@@ -367,13 +234,7 @@ export function loadState(): LoadResult {
   moveSparkData(data);
   const result = normalizeState(data);
   if (!result.ok) return startEmpty(result.reason, raw);
-  if (!hasRepairs(result.repairs)) return { state: result.state };
-
-  const backedUp = saveBackup(raw);
-  // 控えを残せたら、直したデータを保存しておく（次に開いたときに、同じ知らせをもう一度出さないため）
-  // 残せなかったら、まだ保存しない（元のデータが、どこにもなくなってしまうため）
-  if (backedUp) saveState(result.state);
-  return { state: result.state, issue: { kind: 'repaired', raw, backedUp, repairs: result.repairs } };
+  return { state: result.state };
 }
 
 // 読めなかったときは、元の文字列を控えのキーに残して、空の状態で始める

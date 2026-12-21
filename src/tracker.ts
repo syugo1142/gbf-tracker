@@ -1,7 +1,7 @@
 // 素材トラッカー: 目標と素材の一覧を表示し、所持数の入力や、目標の追加・完了などを受け付ける
 import { el, byId, uid, toNum, formatNum } from './util.ts';
 import type { Props, Child } from './util.ts';
-import { CATEGORIES } from './storage.ts';
+import { CATEGORIES, MAX_NAME_LENGTH } from './storage.ts';
 import type { Category, Material, Requirement, Target } from './storage.ts';
 import { consumeMaterials, mergeMaterialValues, mergeReqs, requiredTotals, returnMaterials, shortOf } from './calc.ts';
 import { app } from './app.ts';
@@ -172,8 +172,9 @@ function addReqRow(): void {
   const row = el('div', { class: 'req-row' });
   row.append(
     // list で候補（index.html の <datalist id="material-names">）をつなぐ。autocomplete は、ブラウザが覚えた入力履歴を混ぜないために切る
+    // maxlength で、保存データの上限（MAX_NAME_LENGTH）より長い素材名を入れられないようにする（次に開いたときに読み込めなくなるため）
     el('input', {
-      class: 'req-name', list: 'material-names', autocomplete: 'off',
+      class: 'req-name', list: 'material-names', autocomplete: 'off', maxlength: MAX_NAME_LENGTH,
       placeholder: '素材名（入力すると候補が出ます）', 'aria-label': '素材名',
     }),
     el('input', { class: 'req-qty', type: 'number', min: '1', placeholder: '個数', 'aria-label': '個数' }),
@@ -188,7 +189,7 @@ function readReqRows(): { name: string; qty: number }[] {
   for (const row of reqRows.querySelectorAll('.req-row')) {
     // 前の版の仮の名前で入力されても、正式名称にそろえる
     const name = renamed(row.querySelector<HTMLInputElement>('.req-name')?.value.trim() ?? '');
-    // 個数は整数にする（保存データの確かめ方 normalizeState と同じきまり。小数のまま保存すると、次に開いたときに直したと知らせてしまう）
+    // 個数は整数にする（保存データの確かめ方 normalizeState のきまり。小数のまま保存すると、次に開いたときにデータ全体を読み込めなくなる）
     const qty = Math.floor(toNum(row.querySelector<HTMLInputElement>('.req-qty')?.value));
     if (name && qty >= 1) rows.push({ name, qty });
   }
@@ -213,9 +214,11 @@ function addCustomTarget(): void {
 }
 
 // 自分で指定した目標の名前を、素材から付ける（例:「ヒヒイロカネ ほか2種」）
+// 保存データの上限（MAX_NAME_LENGTH）で切る（長い素材名でも、次に開いたときに読み込めるように）
 function customTargetName(reqs: Requirement[]): string {
   const first = findMaterial(reqs[0].materialId)?.name ?? '';
-  return reqs.length > 1 ? `${first} ほか${reqs.length - 1}種` : first;
+  const name = reqs.length > 1 ? `${first} ほか${reqs.length - 1}種` : first;
+  return name.slice(0, MAX_NAME_LENGTH);
 }
 
 // ---------- 目標と素材を作る・探す ----------
@@ -405,6 +408,11 @@ function materialRow(m: Material, need: number, sharedWith: string[]): HTMLTable
 function renameMaterial(m: Material): void {
   const name = prompt('新しい素材名', m.name)?.trim();
   if (!name || name === m.name) return;
+  // 保存データの上限より長い名前は、次に開いたときにデータ全体を読み込めなくなるので断る
+  if (name.length > MAX_NAME_LENGTH) {
+    alert(`素材名は ${MAX_NAME_LENGTH} 文字までにしてください`);
+    return;
+  }
   if (app.state.materials.some((x) => x.name === name)) {
     alert('同じ名前の素材がすでにあります');
     return;
@@ -645,7 +653,8 @@ function undoTarget(t: Target): void {
 function duplicateTarget(t: Target): void {
   app.state.targets.push({
     id: uid(),
-    name: `${t.name}（コピー）`,
+    // 保存データの上限で切る（コピーを重ねて長くなっても、次に開いたときに読み込めるように）
+    name: `${t.name}（コピー）`.slice(0, MAX_NAME_LENGTH),
     category: categoryOf(t),
     done: false,
     // 素材の行も写す（同じものを指すと、片方を変えたときにもう片方も変わってしまうため）

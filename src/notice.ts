@@ -1,6 +1,5 @@
-// 画面の上に出す知らせ: 保存できなかったときの警告と、保存データを読み込んだときに見つけたこと
+// 画面の上に出す知らせ: 保存できなかったときの警告と、保存データを読み込めなかったときの知らせ
 import { el, byId } from './util.ts';
-import { describeRepairs } from './storage.ts';
 import type { LoadIssue } from './storage.ts';
 import { app } from './app.ts';
 import { exportJson, exportOriginal } from './backup.ts';
@@ -20,9 +19,8 @@ export function reportSave(ok: boolean): void {
   saveWarning.hidden = ok;
 }
 
-// 保存データを読み込んだときに見つけたことを、閉じるまで出しておく（直したデータは保存し直すので、次からは出ない）
+// 保存データを読み込めなかったことを、閉じるまで出しておく（何かを変えて保存するまでは、開くたびに出る）
 function showLoadIssue(issue: LoadIssue): void {
-  loadNotice.classList.toggle('warning', issue.kind !== 'repaired');
   loadNotice.replaceChildren(
     el('p', { text: `${issueText(issue)}${backupText(issue.backedUp)}` }),
     el('div', { class: 'row-buttons' }, [
@@ -33,9 +31,8 @@ function showLoadIssue(issue: LoadIssue): void {
   loadNotice.hidden = false;
 }
 
-// 見つけたことの文。repaired を先に調べる（そうすると TypeScript も、そのあと issue.repairs があると分かる）
+// 読み込めなかった理由の文
 function issueText(issue: LoadIssue): string {
-  if (issue.kind === 'repaired') return `このブラウザのデータのうち、${describeRepairs(issue.repairs)}。`;
   if (issue.kind === 'newer') {
     return 'このブラウザのデータは、このページより新しい版で保存されたため読めません。ページを読み込み直してください（新しい版に切り替わるまで、10分ほどかかることがあります）。';
   }

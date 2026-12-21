@@ -1,6 +1,6 @@
 // 同期: 同期コードを合言葉にして、データを同期サーバー（server/server.ts）に送ったり取ってきたりする
 import { byId } from './util.ts';
-import { describeRepairs, hasRepairs, normalizeState, nothingReadable } from './storage.ts';
+import { normalizeState } from './storage.ts';
 import { app } from './app.ts';
 
 // つなぐ先は、公開用では Cloudflare Workers のサーバー、開発用サーバー（npm run dev）では手元のサーバー（npm start）
@@ -246,22 +246,18 @@ async function pull(): Promise<void> {
       return;
     }
     // 返事の中身は { data, updatedAt } の形のはず
-    // JSON の読み込み（backup.ts）と同じく、上書きしてよいかを聞く前に data を確かめ、読めないところがあれば一緒に聞く
+    // JSON の読み込み（backup.ts）と同じく、上書きしてよいかを聞く前に data の形を確かめる
+    // 1か所でも形が違えば取り込まず、この端末のデータも、覚えている版も変えない
     const saved = res.json as { data?: unknown; updatedAt?: unknown } | null;
     const result = normalizeState(saved?.data);
     if (!result.ok) {
       status.textContent = result.reason === 'newer'
         ? '取ってきたデータは、このページより新しい版で送られたため読み込めません。ページを読み込み直してから、もう一度お試しください'
-        : '取ってきたデータの形が違うため、読み込めませんでした';
-      return;
-    }
-    if (nothingReadable(result.state, result.repairs)) {
-      status.textContent = '取ってきたデータには、読めるデータがありませんでした';
+        : '取ってきたデータの形が違うため、読み込めませんでした（この端末のデータは変わっていません）';
       return;
     }
     const time = formatTime(saved?.updatedAt);
-    const note = hasRepairs(result.repairs) ? `取ってきたデータのうち、${describeRepairs(result.repairs)}。\n\n` : '';
-    if (!confirm(`${note}サーバーのデータ（${time} に保存）で、この端末のデータを上書きしますか？`)) {
+    if (!confirm(`サーバーのデータ（${time} に保存）で、この端末のデータを上書きしますか？`)) {
       status.textContent = '取ってくるのをやめました';
       return;
     }
