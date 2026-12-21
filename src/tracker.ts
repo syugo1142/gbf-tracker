@@ -6,7 +6,6 @@ import type { Category, Material, Requirement, Target } from './storage.ts';
 import { consumeMaterials, mergeMaterialValues, mergeReqs, requiredTotals, returnMaterials, shortOf } from './calc.ts';
 import { app } from './app.ts';
 import { reportSave } from './notice.ts';
-import { createIcon, fileToIcon, pickImageFile } from './icons.ts';
 import { PRESETS, PRESET_RENAMES, presetCategory, presetLabel } from './presets.ts';
 import type { Preset } from './presets.ts';
 import { initPresetForm } from './presetForm.ts';
@@ -298,26 +297,6 @@ function runsText(m: Material, short: number): string {
   return '—';
 }
 
-// アイコン（クリックで画像を登録・変更）と、画像を外すボタン
-function iconControl(m: Material, size?: number): HTMLSpanElement {
-  const action = m.icon ? '変更' : '登録';
-  const iconButton = el('button', {
-    type: 'button', class: 'icon-button',
-    title: `クリックで画像を${action}`,
-    'aria-label': `${m.name}の画像を${action}`,
-    onclick: () => setMaterialIcon(m),
-  }, createIcon(m, size));
-  // 画像を登録しているときだけ、外すボタンを出す
-  const removeButton = m.icon
-    ? el('button', {
-        type: 'button', class: 'icon-remove', text: '✕',
-        title: '画像を外す', 'aria-label': `${m.name}の画像を外す`,
-        onclick: () => removeMaterialIcon(m),
-      })
-    : null;
-  return el('span', { class: 'icon-wrap' }, [iconButton, removeButton]);
-}
-
 // 素材名（クリックで名前を変更）
 function nameLabel(m: Material): HTMLSpanElement {
   return el('span', { class: 'mat-label' }, [
@@ -371,7 +350,7 @@ function materialTile(m: Material, need: number): HTMLDivElement {
   const sub = [`必要 ${formatNum(need)}`];
   if (short > 0 && m.perRun > 0) sub.push(runsText(m, short));
   return el('div', { class: `mat-tile ${statusClass(need, short)}` }, [
-    el('div', { class: 'mat-name' }, [iconControl(m, 44), nameLabel(m)]),
+    el('div', { class: 'mat-name' }, nameLabel(m)),
     el('div', { class: 'mat-main' }, [
       shortStatus(need, short),
       el('div', { class: 'mat-owned' }, [el('span', { class: 'mat-field-label', text: '所持' }), ownedStepper(m)]),
@@ -412,7 +391,7 @@ function materialRow(m: Material, need: number, sharedWith: string[]): HTMLTable
     ? el('span', { class: 'badge shared', text: '共通', title: `ほかの目標でも使用: ${sharedWith.join('、')}` })
     : null;
   return el('tr', { class: statusClass(need, short) }, [
-    el('td', {}, el('div', { class: 'mat-name' }, [iconControl(m), nameLabel(m), sharedBadge])),
+    el('td', {}, el('div', { class: 'mat-name' }, [nameLabel(m), sharedBadge])),
     el('td', {}, ownedStepper(m)),
     el('td', { text: formatNum(need) }),
     el('td', { class: 'short-cell', text: formatNum(short) }),
@@ -422,35 +401,6 @@ function materialRow(m: Material, need: number, sharedWith: string[]): HTMLTable
 }
 
 // ---------- 素材の操作 ----------
-
-async function setMaterialIcon(m: Material): Promise<void> {
-  const file = await pickImageFile();
-  if (!file) return;
-  let icon: string;
-  try {
-    icon = await fileToIcon(file);
-  } catch (e) {
-    // catch で受け取る値は Error とは限らないので確かめる
-    alert(e instanceof Error ? e.message : String(e));
-    return;
-  }
-  const prev = m.icon;
-  m.icon = icon;
-  if (!app.save()) {
-    m.icon = prev;
-    alert('保存容量が足りないため、画像を登録できませんでした。使っていない素材の画像を外してから試してください。');
-    return;
-  }
-  // 保存できたので、前に保存できなかったときの警告が出ていれば消す
-  reportSave(true);
-  render();
-}
-
-function removeMaterialIcon(m: Material): void {
-  if (!confirm(`「${m.name}」の画像を外しますか？`)) return;
-  delete m.icon;
-  commit();
-}
 
 function renameMaterial(m: Material): void {
   const name = prompt('新しい素材名', m.name)?.trim();
@@ -624,7 +574,7 @@ function doneItems(t: Target): HTMLUListElement {
   const items = t.reqs.map((r) => {
     const m = findMaterial(r.materialId);
     const name = m?.name ?? '(削除済み)';
-    return el('li', {}, [m ? createIcon(m, 20) : null, `${name} × ${formatNum(r.qty)}`]);
+    return el('li', { text: `${name} × ${formatNum(r.qty)}` });
   });
   return el('ul', { class: 'done-items' }, items);
 }

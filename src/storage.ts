@@ -9,7 +9,6 @@ export interface Material {
   name: string;
   owned: number;   // 所持数（0 以上の整数）
   perRun: number;  // 1周あたりの平均ドロップ数（0 は未入力。小数のこともある）
-  icon?: string;   // 登録した画像の data URL（ないこともある）
 }
 
 // 目標の大分類。この順に、プリセットの選択肢と目標の一覧を分けて並べる
@@ -60,10 +59,10 @@ export const MAX_TARGETS = 1000;
 export const MAX_REQS = 100;             // 1つの目標の中の素材の種類
 export const MAX_ID_LENGTH = 100;        // ID（uid() で作る ID は 14 文字）。超えたものは、壊れたデータとして外す
 export const MAX_NAME_LENGTH = 200;      // 素材名・目標名。超えた分は切る
-export const MAX_ICON_LENGTH = 100_000;  // 画像の data URL（64×64 に縮めて保存するので、多くても約 2 万 2 千文字）
 
 // 知っている項目。ほかの項目は外す（型の項目を変えたら、ここも変える）
 // spark は、天井計算の値を入れていた古いデータの項目（loadState が先に天井計算のキーへ移すので、外しても数えない）
+// icon は、素材の画像を登録できたころの古いデータの項目（2026-12-21 に画像の登録をやめた。外しても数えない）
 const STATE_KEYS = ['schemaVersion', 'materials', 'targets', 'spark'];
 const MATERIAL_KEYS = ['id', 'name', 'owned', 'perRun', 'icon'];
 const TARGET_KEYS = ['id', 'name', 'category', 'done', 'reqs'];
@@ -172,21 +171,18 @@ function normalizeMaterials(list: unknown[], repairs: Repairs): { materials: Mat
 }
 
 // 素材1つ分を確かめる。ID か名前が読めなければ null（外す）
-// 数・画像は直せるので直し、直したところの数を fixes で返す
+// 数は直せるので直し、直したところの数を fixes で返す
 function toMaterial(item: unknown): { material: Material; fixes: number } | null {
   if (!isRecord(item)) return null;
   const id = toId(item.id);
   const name = toName(item.name);
   if (id === null || name === null) return null;
   const material: Material = { id, name, owned: toCount(item.owned), perRun: toRate(item.perRun) };
-  const icon = toIcon(item.icon);
-  if (icon !== undefined) material.icon = icon;
 
   let fixes = countUnknownKeys(item, MATERIAL_KEYS);
   if (name !== item.name) fixes++;
   if (material.owned !== item.owned) fixes++;
   if (material.perRun !== item.perRun) fixes++;
-  if (icon !== item.icon) fixes++;
   return { material, fixes };
 }
 
@@ -320,12 +316,6 @@ function toQty(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   const qty = Math.floor(value);
   return qty >= 1 ? qty : null;
-}
-
-// 画像: 画像の data URL（data:image/ で始まる文字列）だけを残す。長すぎるものも外す（undefined）
-function toIcon(value: unknown): string | undefined {
-  if (typeof value !== 'string' || !value.startsWith('data:image/') || value.length > MAX_ICON_LENGTH) return undefined;
-  return value;
 }
 
 // 分類: 決まった3つのどれかのときだけ残す（undefined）

@@ -47,9 +47,8 @@ export function returnMaterials(materials: Material[], t: Target): void {
 }
 
 // 同じ素材 from の値を、to に足し込む（素材を1つにまとめるとき）
-// 所持数は足す。1周平均と画像は、to になければ from のものを使う
+// 所持数は足す。1周平均は、to になければ from のものを使う
 export function mergeMaterialValues(to: Material, from: Material): void {
   to.owned += from.owned;
   to.perRun = to.perRun || from.perRun;
-  if (!to.icon && from.icon) to.icon = from.icon;
 }

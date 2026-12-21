@@ -9,7 +9,7 @@ import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 
-// 受け取るデータの上限（128KB）。画面は素材のアイコンを送らないので、目標が多くても足りる大きさ
+// 受け取るデータの上限（128KB）。画面の保存データ（素材と目標の名前と数）は小さいので、目標が多くても足りる大きさ
 const MAX_BODY = 128 * 1024;
 
 // 保存する同期コードの数の上限。だれでも送れるので、でたらめなコードで送られ続けてもデータベースが満杯にならないようにする

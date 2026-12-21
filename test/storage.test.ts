@@ -4,7 +4,6 @@ import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BACKUP_KEY,
-  MAX_ICON_LENGTH,
   MAX_ID_LENGTH,
   MAX_MATERIALS,
   MAX_NAME_LENGTH,
@@ -17,13 +16,13 @@ import {
 } from '../src/storage.ts';
 import type { AppState, Repairs } from '../src/storage.ts';
 
-// 正しいデータの見本（今の版で保存したデータ。画像・分類のある目標・完了済みの目標・小数の1周平均を含む）
+// 正しいデータの見本（今の版で保存したデータ。分類のある目標・完了済みの目標・小数の1周平均を含む）
 function sample(): AppState {
   return {
     schemaVersion: 1,
     materials: [
       { id: 'm1', name: 'ヒヒイロカネ', owned: 3, perRun: 0 },
-      { id: 'm2', name: '天司の羽根', owned: 120, perRun: 2.5, icon: 'data:image/webp;base64,UklGRg==' },
+      { id: 'm2', name: '天司の羽根', owned: 120, perRun: 2.5 },
     ],
     targets: [
       { id: 't1', name: 'ウーノ：最終', category: 'キャラ', done: false, reqs: [{ materialId: 'm1', qty: 2 }, { materialId: 'm2', qty: 100 }] },
@@ -143,14 +142,11 @@ describe('素材', () => {
     assert.equal(repairs.fixes, 2);
   });
 
-  test('画像は、長すぎない data:image/ の文字だけを残す', () => {
-    const long = `data:image/png;base64,${'A'.repeat(MAX_ICON_LENGTH)}`;
-    const icons = ['data:image/png;base64,AAAA', 'https://example.com/a.png', 'javascript:alert(1)', 123, long];
-    const { state, repairs } = readOk(withMaterials(icons.map((icon, i) => ({ id: `m${i}`, name: `素材${i}`, owned: 0, perRun: 0, icon }))));
-    assert.deepEqual(state.materials.map((m) => m.icon), ['data:image/png;base64,AAAA', undefined, undefined, undefined, undefined]);
-    // 画像を外した素材には、icon の項目そのものを残さない
-    assert.equal('icon' in state.materials[1], false);
-    assert.equal(repairs.fixes, 4);
+  test('画像を登録できたころの古いデータの画像（icon）は、外して、直したとは数えない', () => {
+    const old = { ...sample(), materials: sample().materials.map((m) => ({ ...m, icon: 'data:image/webp;base64,UklGRg==' })) };
+    const { state, repairs } = readOk(old);
+    assert.deepEqual(state, sample());
+    assert.deepEqual(repairs, NO_REPAIRS);
   });
 
   test('長すぎる名前は、上限で切る', () => {
@@ -174,13 +170,13 @@ describe('素材', () => {
       materials: [
         { id: 'm1', name: '同じ名前', owned: 3, perRun: 0 },
         { id: 'm2', name: '別の素材', owned: 1, perRun: 0 },
-        { id: 'm3', name: '同じ名前', owned: 4, perRun: 1.5, icon: 'data:image/png;base64,AAAA' },
+        { id: 'm3', name: '同じ名前', owned: 4, perRun: 1.5 },
       ],
       targets: [{ id: 't1', name: '目標', done: false, reqs: [{ materialId: 'm1', qty: 2 }, { materialId: 'm3', qty: 5 }, { materialId: 'm2', qty: 1 }] }],
     });
-    // 1周平均と画像は、まとめる先になかったので、まとめた素材のものを使う
+    // 1周平均は、まとめる先になかったので、まとめた素材のものを使う
     assert.deepEqual(state.materials, [
-      { id: 'm1', name: '同じ名前', owned: 7, perRun: 1.5, icon: 'data:image/png;base64,AAAA' },
+      { id: 'm1', name: '同じ名前', owned: 7, perRun: 1.5 },
       { id: 'm2', name: '別の素材', owned: 1, perRun: 0 },
     ]);
     // 同じ素材になった2行は、1行にまとめて個数を足す

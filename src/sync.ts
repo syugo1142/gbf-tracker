@@ -1,8 +1,6 @@
 // 同期: 同期コードを合言葉にして、データを同期サーバー（server/server.ts）に送ったり取ってきたりする
-// 素材のアイコンは送らない（ゲームの画像をサーバーに預からないため。データも小さくなる）。アイコンは端末ごとに登録する
 import { byId } from './util.ts';
 import { describeRepairs, hasRepairs, normalizeState, nothingReadable } from './storage.ts';
-import type { AppState } from './storage.ts';
 import { app } from './app.ts';
 
 // つなぐ先は、公開用では Cloudflare Workers のサーバー、開発用サーバー（npm run dev）では手元のサーバー（npm start）
@@ -183,32 +181,6 @@ function conflictMessage(knew: boolean, time: string): string {
   return `${what}\n\nこの端末のデータで上書きしますか？\nサーバーのデータを使うときは「キャンセル」を押してから、「サーバーから取ってくる」を押してください。`;
 }
 
-// 送るデータから、素材のアイコンを抜く
-// { icon: _icon, ...m } は、icon を _icon という名前で取り出して捨て、残りの項目だけを m にする書き方
-function withoutIcons(state: AppState): AppState {
-  return { ...state, materials: state.materials.map(({ icon: _icon, ...m }) => m) };
-}
-
-// 取ってきたデータに、この端末のアイコンを付け直す。同じ素材は ID で探し、見つからなければ名前で探す
-// （同期する前にそれぞれの端末で登録した素材は、同じ素材でも ID が違うため）
-function withLocalIcons(next: AppState, current: AppState): AppState {
-  const iconById = new Map<string, string>();
-  const iconByName = new Map<string, string>();
-  for (const m of current.materials) {
-    if (!m.icon) continue;
-    iconById.set(m.id, m.icon);
-    iconByName.set(m.name, m.icon);
-  }
-  return {
-    ...next,
-    materials: next.materials.map((m) => {
-      const { icon: _icon, ...rest } = m;
-      const icon = iconById.get(m.id) ?? iconByName.get(m.name);
-      return icon ? { ...rest, icon } : rest;
-    }),
-  };
-}
-
 // ISO 形式の日時（2026-11-02T03:04:05.000Z）を、日本の書き方（2026/11/2 12:04:05）にする
 function formatTime(value: unknown): string {
   const date = new Date(typeof value === 'string' ? value : NaN);
@@ -222,7 +194,8 @@ async function push(): Promise<void> {
   setBusy(true);
   status.textContent = '送っています…';
   try {
-    const body = withoutIcons(app.state);
+    // この端末のデータを、そのまま送る
+    const body = app.state;
     const known = loadVersion(code);
     let res = await request('PUT', code, body, versionCondition(known));
     if (res.status === 412) {
@@ -292,9 +265,9 @@ async function pull(): Promise<void> {
       status.textContent = '取ってくるのをやめました';
       return;
     }
-    // 確かめたデータを保存し、画面を作り直す。アイコンはこの端末のものを残す
+    // 確かめたデータを保存し、画面を作り直す
     const before = app.state;
-    app.state = withLocalIcons(result.state, app.state);
+    app.state = result.state;
     // 保存できなかったら（ブラウザの保存できる量がいっぱいなど）、元に戻して知らせる
     // 版だけ覚えてしまうと、この端末の古いデータを、ほかの端末のデータに気づかないまま送れてしまうため
     if (!app.save()) {

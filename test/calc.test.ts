@@ -69,15 +69,15 @@ describe('完了したときの消費と取り消し', () => {
 });
 
 describe('素材をまとめる', () => {
-  test('所持数を足し、1周平均と画像は、まとめる先になければ使う', () => {
+  test('所持数を足し、1周平均は、まとめる先になければ使う', () => {
     const to: Material = { id: 'a', name: 'A', owned: 3, perRun: 0 };
-    mergeMaterialValues(to, { id: 'b', name: 'A', owned: 4, perRun: 1.5, icon: 'data:image/png;base64,AAAA' });
-    assert.deepEqual(to, { id: 'a', name: 'A', owned: 7, perRun: 1.5, icon: 'data:image/png;base64,AAAA' });
+    mergeMaterialValues(to, { id: 'b', name: 'A', owned: 4, perRun: 1.5 });
+    assert.deepEqual(to, { id: 'a', name: 'A', owned: 7, perRun: 1.5 });
   });
 
-  test('まとめる先に1周平均と画像があれば、そのまま使う', () => {
-    const to: Material = { id: 'a', name: 'A', owned: 3, perRun: 2, icon: 'data:image/png;base64,TO' };
-    mergeMaterialValues(to, { id: 'b', name: 'A', owned: 4, perRun: 1.5, icon: 'data:image/png;base64,FROM' });
-    assert.deepEqual(to, { id: 'a', name: 'A', owned: 7, perRun: 2, icon: 'data:image/png;base64,TO' });
+  test('まとめる先に1周平均があれば、そのまま使う', () => {
+    const to: Material = { id: 'a', name: 'A', owned: 3, perRun: 2 };
+    mergeMaterialValues(to, { id: 'b', name: 'A', owned: 4, perRun: 1.5 });
+    assert.deepEqual(to, { id: 'a', name: 'A', owned: 7, perRun: 2 });
   });
 });
