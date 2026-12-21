@@ -105,8 +105,6 @@ app.use(
   }),
 );
 
-app.get('/api/hello', (c) => c.json({ message: 'hello' }));
-
 // 同期の API（/api/sync）は、先に Authorization ヘッダーから同期コードを取り出し、形を確かめる
 // 同期コードを URL に入れないのは、URL はログや閲覧の履歴に残りやすいため（Cloudflare のログでも、Authorization ヘッダーの中身は伏せられる）
 // 送り方は「Authorization: Bearer <同期コード>」。Bearer は、持っている人なら使える合言葉（トークン）を送るときの決まった書き方（RFC 6750）

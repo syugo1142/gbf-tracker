@@ -157,9 +157,12 @@ describe('断る場合', () => {
   });
 
   test('localhost 以外への http のリクエストは 400、https なら通る', async () => {
-    const http = await worker.fetch('http://gbf-tracker-sync.example.com/api/hello');
+    const code = newCode();
+    await save(code, '{"n":1}');
+    const headers = { Authorization: `Bearer ${code}` };
+    const http = await worker.fetch('http://gbf-tracker-sync.example.com/api/sync', { headers });
     assert.equal(http.status, 400);
-    const https = await worker.fetch('https://gbf-tracker-sync.example.com/api/hello');
+    const https = await worker.fetch('https://gbf-tracker-sync.example.com/api/sync', { headers });
     assert.equal(https.status, 200);
   });
 
@@ -167,14 +170,17 @@ describe('断る場合', () => {
   // 飛ばされ、そのまま「メニューにない」の 404 になっていた（GHSA-h7mg-cq63-vhpq）。4.13.16 から直っている
   test('パスに改行の文字が入っていても、localhost 以外への http のリクエストは 400', async () => {
     for (const end of ['%0A', '%0D', '%E2%80%A8', '%E2%80%A9']) {
-      const res = await worker.fetch(`http://gbf-tracker-sync.example.com/api/hello${end}`);
+      const res = await worker.fetch(`http://gbf-tracker-sync.example.com/api/sync${end}`);
       assert.equal(res.status, 400, end);
     }
   });
 
-  test('メニューにない場所は 404', async () => {
-    const res = await worker.fetch('/api/nothing');
-    assert.equal(res.status, 404);
+  // /api/hello は、動いているかを確かめるためだけの場所だったので、2026-12-21 に外した
+  test('メニューにない場所は 404（外した /api/hello も）', async () => {
+    for (const path of ['/api/nothing', '/api/hello']) {
+      const res = await worker.fetch(path);
+      assert.equal(res.status, 404, path);
+    }
   });
 });
 
@@ -261,12 +267,12 @@ describe('同期コードの送り方（Authorization ヘッダー）', () => {
 
 describe('CORS（呼んでよいページ）', () => {
   test('公開ページからは許可の返事が付く', async () => {
-    const res = await worker.fetch('/api/hello', { headers: { Origin: 'https://syugo1142.github.io' } });
+    const res = await sync(newCode(), { headers: { Origin: 'https://syugo1142.github.io' } });
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), 'https://syugo1142.github.io');
   });
 
   test('ほかのページからは許可の返事が付かない', async () => {
-    const res = await worker.fetch('/api/hello', { headers: { Origin: 'https://example.com' } });
+    const res = await sync(newCode(), { headers: { Origin: 'https://example.com' } });
     assert.equal(res.headers.get('Access-Control-Allow-Origin'), null);
   });
 

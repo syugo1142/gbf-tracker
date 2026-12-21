@@ -30,7 +30,6 @@ jobs:
     # Cloudflare の鍵はこの環境にだけ置き、main ブランチからしか使えないようにしてある
     environment:
       name: cloudflare
-      url: https://gbf-tracker-sync.syugo1142.workers.dev/api/hello
     steps:
       # リポジトリの中身を取り出す。版はタグではなくコミットの ID で固定する（タグは後から付け替えられるため）
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
