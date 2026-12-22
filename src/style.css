@@ -191,6 +191,25 @@ tr.ok .short-cell { color: var(--ok); font-weight: bold; }
 }
 .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { margin: 0; appearance: none; }
 
+/* ---------- 全素材の合計（折りたたみ） ---------- */
+/* 上に 2px の明るい線、下に細い線を引く。見出し全体を押して開閉する */
+#materials-total { padding: 12px 0; border-top: 2px solid var(--text); border-bottom: 1px solid var(--border); }
+/* 見出しと件数を左右に分けて置き、入りきらなければ件数を次の行に回す */
+#materials-total > summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+#materials-total > summary::-webkit-details-marker { display: none; }
+#materials-total > summary h2 { margin: 0; }
+#materials-total .desc { margin: 8px 0 10px; }
+/* 「不足だけ」「すべて」。見た目は目標の分類のタブと同じ */
+.mat-filter { margin-bottom: 10px; font-size: 14px; }
+
 /* 「1周平均・削除」の折りたたみ（全素材の合計の表の下） */
 .mat-settings { margin-top: 10px; }
 .mat-settings > summary { margin-bottom: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -232,9 +251,11 @@ tr.ok .short-cell { color: var(--ok); font-weight: bold; }
 /* 見出しは、目標名と状態が入りきらなければ、状態を次の行に回す */
 .target-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; }
 .target-name { font-size: 16px; }
-.target-name::before { content: '▸'; display: inline-block; width: 1.2em; color: var(--muted); }
-.target[open] > summary .target-name::before { content: '▾'; }
-.target-status { display: inline-flex; gap: 1em; color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* 開閉できる見出しの前の三角（閉じているときは ▸、開いているときは ▾）。全素材の合計の見出しも同じ */
+.target-name::before, #materials-total > summary h2::before { content: '▸'; display: inline-block; width: 1.2em; color: var(--muted); }
+.target[open] > summary .target-name::before, #materials-total[open] > summary h2::before { content: '▾'; }
+/* 見出しの右の状態と件数。全素材の合計の見出しの件数（.fold-status）も同じ */
+.target-status, .fold-status { display: inline-flex; gap: 1em; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .status-short { color: var(--short); }
 .status-ok { color: var(--ok); }
 .target-body { padding-top: 12px; }

@@ -52,11 +52,16 @@
       </details>
     </div>
 
-    <section class="section" aria-labelledby="materials-title">
-      <h2 id="materials-title">全素材の合計</h2>
-      <p class="desc">未完了の目標で使う素材の合計です。表の下の「1周平均・削除」を開いて1周平均を入れると、不足分を集める周回数の目安が出ます。</p>
+    <!-- 全素材の合計。長くて目標まで遠いので折りたたみにする（初めて開いたときは閉じている。開閉は tracker.ts が覚える） -->
+    <details class="section" id="materials-total">
+      <summary>
+        <h2>全素材の合計</h2>
+        <!-- 不足している素材の種類の数と、登録してある素材の数（tracker.ts が入れる） -->
+        <span id="materials-status" class="fold-status"></span>
+      </summary>
+      <p class="desc" id="materials-desc">未完了の目標で使う素材の合計です。最初は不足している素材だけを表示し、「すべて」を選ぶと登録してある素材をすべて表示します。<br>表の下の「1周平均・削除」を開いて1周平均を入れると、不足分を集める周回数の目安が出ます。</p>
       <div id="material-list"></div>
-    </section>
+    </details>
 
     <section class="section" aria-labelledby="targets-title">
       <h2 id="targets-title">目標</h2>

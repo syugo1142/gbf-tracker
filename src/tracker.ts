@@ -17,6 +17,9 @@ const addOpen = byId('add-open', HTMLButtonElement);
 const addPanel = byId('add-panel', HTMLDivElement);
 const reqRows = byId('req-rows', HTMLDivElement);
 const targetForm = byId('target-form', HTMLFormElement);
+const materialsTotal = byId('materials-total', HTMLDetailsElement);
+const materialsStatus = byId('materials-status', HTMLSpanElement);
+const materialsDesc = byId('materials-desc', HTMLParagraphElement);
 const materialList = byId('material-list', HTMLDivElement);
 const materialNames = byId('material-names', HTMLDataListElement);
 const targetList = byId('target-list', HTMLDivElement);
@@ -58,10 +61,16 @@ function setOpen(id: string, open: boolean): void {
   }
 }
 
+// <details> の開閉状態を id の名前で覚える。覚えていれば開いた状態にする
+function rememberOpen(node: HTMLDetailsElement, id: string): void {
+  node.open = openIds.has(id);
+  node.addEventListener('toggle', () => setOpen(id, node.open));
+}
+
 // 開閉状態を覚える <details> を作る
 function details(id: string, props: Props, children: Child[]): HTMLDetailsElement {
-  const node = el('details', { ...props, open: openIds.has(id) }, children);
-  node.addEventListener('toggle', () => setOpen(id, node.open));
+  const node = el('details', props, children);
+  rememberOpen(node, id);
   return node;
 }
 
@@ -110,6 +119,33 @@ function showCategory(category: Category): void {
   if (currentTab !== 'すべて' && currentTab !== category) saveTab(category);
 }
 
+// ---------- 全素材の合計の「不足だけ」「すべて」 ----------
+
+// 選んでいる表示。short は不足している素材だけ、all は登録してある素材すべて
+// 画面の好みなので、保存データ（JSON の書き出しと同期で送るもの）には入れず、この閲覧者のブラウザにだけ覚える
+type MaterialFilter = 'short' | 'all';
+const FILTER_KEY = 'gbf-tools-material-filter';
+let materialFilter: MaterialFilter = loadMaterialFilter();
+
+function loadMaterialFilter(): MaterialFilter {
+  try {
+    // 'all' が保存されているときだけ「すべて」にする。ほかの値や、まだ何もないときは「不足だけ」
+    return localStorage.getItem(FILTER_KEY) === 'all' ? 'all' : 'short';
+  } catch {
+    return 'short';
+  }
+}
+
+function selectMaterialFilter(filter: MaterialFilter): void {
+  materialFilter = filter;
+  try {
+    localStorage.setItem(FILTER_KEY, filter);
+  } catch {
+    // 覚えられなくても、今の表示は materialFilter で分かるので何もしない
+  }
+  render();
+}
+
 // ---------- 目標を追加するフォームの開閉 ----------
 
 // aria-expanded は、ボタンで開くものが今開いているかを読み上げソフトに伝える
@@ -139,6 +175,8 @@ export function initTracker(): void {
   });
   byId('open-all', HTMLButtonElement).addEventListener('click', () => setAllTargetsOpen(true));
   byId('close-all', HTMLButtonElement).addEventListener('click', () => setAllTargetsOpen(false));
+  // 全素材の合計の開閉も、目標と同じくこのブラウザに覚える（覚えていなければ閉じた状態で始まる）
+  rememberOpen(materialsTotal, 'materials-total');
 
   migrateMaterialNames();
   initPresetForm(addTargetFromPreset);
@@ -286,35 +324,46 @@ function commitAfterFocusMoves(): void {
   setTimeout(commit);
 }
 
+// フォーカスを戻すときに、部品の順番を数えるまとまり
+// まとまりごとに数えるのは、あるまとまりの行が増えたり減ったりしても、ほかのまとまりの部品の順番が変わらないようにするため
+// （「不足だけ」では、目標の中の表で ＋ を押して不足がなくなると、全素材の合計の表の行が消える。
+//   画面全体で数えると、目標の中の表のフォーカスがずれて、続けて押した Enter で別の素材が増えてしまう）
+const FOCUS_AREAS = [
+  '#material-list > .mat-filter, #material-list > .table-wrap', // 全素材の合計の「不足だけ」「すべて」と表
+  '#material-list > .mat-settings', // 1周平均・削除
+  '#target-tabs', // 目標の分類のタブ
+  '#target-list', // 目標の一覧
+];
+
 // 描き直すと部品が作り直されて、キーボードで選んでいた場所（フォーカス）がなくなる
 // そのままだと、＋を Enter で続けて押せず、Tab でも表の先頭に戻ってしまうので、
-// 描き直す前にフォーカスのあった部品が何番目かを覚えておき、描き直したあとに同じ順番の部品へ戻す
+// 描き直す前にフォーカスのあった部品がどのまとまりの何番目かを覚えておき、描き直したあとに同じまとまりの同じ順番の部品へ戻す
 function render(): void {
-  const focused = focusables().findIndex((x) => x === document.activeElement);
+  const area = FOCUS_AREAS.find((selector) => document.activeElement?.closest(selector));
+  const focused = area ? focusables(area).findIndex((x) => x === document.activeElement) : -1;
   renderSummary();
   renderMaterials();
   renderTargets();
   refreshMaterialNames();
-  if (focused < 0) return;
-  // 完了や削除で部品が減り、同じ順番の部品がなくなったときは、最後の部品に移す
-  const after = focusables();
-  after[Math.min(focused, after.length - 1)]?.focus();
+  if (!area || focused < 0) return;
+  const after = focusables(area);
+  // 部品が減って同じ順番の部品がなくなったときは、そのまとまりの最後の部品に移す
+  // （完了や削除のとき。「不足だけ」で表の最後の行が消えたときは1つ上の行の部品に、行が全部消えたときは「すべて」のボタンに移る）
+  // まとまりの部品が1つもなくなったとき（最後の素材や目標を削除したとき）は、全素材の合計の見出しに移す
+  (after[Math.min(focused, after.length - 1)] ?? materialsTotal.querySelector('summary'))?.focus();
 }
 
-// 描き直す場所（全素材の合計、目標のタブと一覧）の中のフォーカスできる部品
+// まとまりの中のフォーカスできる部品
 // 閉じた折りたたみの中の部品は画面に出ていないのでフォーカスできない。checkVisibility() で画面に出ている部品だけを数える
-function focusables(): HTMLElement[] {
-  const all = document.querySelectorAll<HTMLElement>(
-    '#material-list :is(button, input, summary), #target-tabs button, #target-list :is(button, input, summary)',
-  );
+function focusables(area: string): HTMLElement[] {
+  const all = document.querySelectorAll<HTMLElement>(`:is(${area}) :is(button, input, summary)`);
   return [...all].filter((x) => x.checkVisibility());
 }
 
 // ヘッダーの未完了の目標の数と、その下の要約（不足している素材の種類の数・素材がそろった目標の数）
 function renderSummary(): void {
   const active = app.state.targets.filter((t) => !t.done);
-  const totals = requiredTotals(app.state.targets);
-  const lackCount = app.state.materials.filter((m) => shortOf(totals.get(m.id) || 0, m.owned) > 0).length;
+  const lackCount = lackingMaterials(requiredTotals(app.state.targets)).length;
   const readyCount = active.filter((t) => isReady(t)).length;
   activeCount.textContent = `未完了 ${active.length}件`;
   // 0 のときは色を付けない（赤い 0 や緑の 0 は目立つわりに伝えることがないため）
@@ -332,22 +381,55 @@ function refreshMaterialNames(): void {
   materialNames.replaceChildren(...[...names].map((name) => el('option', { value: name })));
 }
 
-// 「全素材の合計」の表と、その下の「1周平均・削除」の折りたたみ
+// 不足している素材（未完了の目標で使う数の合計より、所持数が少ない素材）。登録した順のまま
+function lackingMaterials(totals: Map<string, number>): Material[] {
+  return app.state.materials.filter((m) => shortOf(totals.get(m.id) || 0, m.owned) > 0);
+}
+
+// 「全素材の合計」の見出しの件数と、開いた中身（「不足だけ」「すべて」・表・「1周平均・削除」）
 function renderMaterials(): void {
+  const materials = app.state.materials;
+  const totals = requiredTotals(app.state.targets);
+  const lacking = lackingMaterials(totals);
+  // 見出しの件数。不足が 0 種のときは赤くしない（上の要約と同じ）
+  materialsStatus.replaceChildren(
+    lacking.length > 0
+      ? el('b', { class: 'status-short', text: `不足 ${lacking.length}種` })
+      : el('span', { text: '不足 0種' }),
+    el('span', { text: `全${materials.length}種` }),
+  );
+  // 素材がないときは、説明と切り替えを出さずに「まだ素材がありません。」だけを出す
+  materialsDesc.hidden = materials.length === 0;
   materialList.replaceChildren();
-  if (app.state.materials.length === 0) {
+  if (materials.length === 0) {
     materialList.append(el('p', { class: 'empty', text: 'まだ素材がありません。' }));
     return;
   }
-  const totals = requiredTotals(app.state.targets);
-  const rows = app.state.materials.map((m) => materialTotalRow(m, totals.get(m.id) || 0));
+  const shown = materialFilter === 'short' ? lacking : materials;
   materialList.append(
-    table(['素材', '所持', '必要', '不足', '目安'], rows, 'mat-table'),
+    el('div', { class: 'tabs mat-filter', role: 'group', 'aria-label': '表示する素材' }, [
+      filterButton('short', '不足だけ', lacking.length),
+      filterButton('all', 'すべて', materials.length),
+    ]),
+    // 「不足だけ」で不足している素材がないときは、空の表ではなく文で伝える
+    shown.length > 0
+      ? table(['素材', '所持', '必要', '不足', '目安'], shown.map((m) => materialTotalRow(m, totals.get(m.id) || 0)), 'mat-table')
+      : el('p', { class: 'empty', text: '不足している素材はありません。' }),
+    // 1周平均と削除は「不足だけ」を選んでいても全部の素材を出す（そろった素材や使っていない素材も変えられるように）
     details('mat-settings', { class: 'mat-settings' }, [
       el('summary', { text: '1周平均・削除' }),
-      table(['素材', '1周平均', '削除'], app.state.materials.map(materialSettingsRow), 'settings-table'),
+      table(['素材', '1周平均', '削除'], materials.map(materialSettingsRow), 'settings-table'),
     ]),
   );
+}
+
+// 「不足だけ」「すべて」のボタン。選んでいるほうは、目標の分類のタブと同じく青い文字と青い下線で示す
+function filterButton(filter: MaterialFilter, label: string, count: number): HTMLButtonElement {
+  // aria-pressed は、押されている（選ばれている）ボタンを読み上げソフトに伝える
+  return el('button', {
+    type: 'button', class: 'tab', 'aria-pressed': String(filter === materialFilter),
+    onclick: () => selectMaterialFilter(filter),
+  }, [label, el('span', { class: 'tab-count', text: String(count) })]);
 }
 
 // 表を作る。見出しは、1列目（素材名）のほかは数の列として右に寄せる
