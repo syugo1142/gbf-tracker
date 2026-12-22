@@ -148,7 +148,10 @@ button.link:hover, button.link:focus-visible { text-decoration: underline; }
 
 /* ---------- 表 ---------- */
 /* 表の上に 2px の明るい線を引く。画面が狭いときは、表の中だけを横にスクロールさせる */
+/* position: relative は、読み上げ用に隠した文字（.visually-hidden）を表の中に収めるため */
+/* （ないと、表を横にスクロールさせるほど広いときに、隠した文字が表の外に置かれて、画面全体が横に広がる） */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
   background: var(--surface);
   border-top: 2px solid var(--text);
@@ -167,6 +170,18 @@ tr.short td { background: var(--short-bg); }
 tr.short .short-cell { color: var(--short); font-weight: bold; }
 tr.ok td { background: var(--ok-bg); color: var(--muted); }
 tr.ok .short-cell { color: var(--ok); font-weight: bold; }
+/* 全素材の合計の「不足・目安」の欄。周回数の目安は、不足数の下に小さく弱い文字で出す */
+.estimate { display: block; color: var(--muted); font-size: 13px; font-weight: normal; }
+
+/* 画面には出さず、読み上げソフトにだけ読ませる文字（「不足・目安」の欄の「目安」） */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* 素材名の欄（「✓」・名前・「共通」） */
 .mat-name { display: flex; align-items: baseline; gap: 6px; }
@@ -294,4 +309,12 @@ tr.ok .short-cell { color: var(--ok); font-weight: bold; }
   th, td { padding: 8px; }
   /* 素材名は折り返して、横にスクロールしなくても不足の列まで見えるようにする */
   td:first-child { min-width: 6em; white-space: normal; }
+  /* 全素材の合計の表は、4列が幅 360px に収まるように、セルの左右の余白を狭め、素材名の欄を少し狭くする */
+  /* 必要数と不足数が4桁（7,500 など）で、目安が3桁までなら収まる。それより大きい数は、表の中だけを横にスクロールさせる */
+  /* （所持数の入力欄と −・+ の大きさは変えない。押しにくくしないため） */
+  .mat-table th, .mat-table td { padding-left: 4px; padding-right: 4px; }
+  /* 素材名の欄は、狭いときも1行に4文字入る幅（4文字の 64px と左右の余白 8px より少し広い 76px）を残す */
+  .mat-table td:first-child { min-width: 4.75em; }
+  /* 「不足・目安」の見出しは、狭いときは「不足・」と「目安」の2行にする（keep-all で、ほかの所では折り返さない） */
+  .mat-table th:last-child { white-space: normal; word-break: keep-all; }
 }

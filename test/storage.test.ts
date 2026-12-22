@@ -265,6 +265,18 @@ describe('localStorage からの読み込み（loadState）', () => {
     assert.deepEqual(loadState().state, state);
   });
 
+  test('名前が同じで ID の違う目標（複製した目標）は、保存して読み直しても別々の目標のまま残る', () => {
+    const original = sample().targets[0];
+    const copy = { ...original, id: 't3', done: true, reqs: original.reqs.map((r) => ({ ...r })) };
+    const state: AppState = { ...sample(), targets: [original, copy] };
+    assert.equal(saveState(state), true);
+    const loaded = loadState();
+    assert.equal(loaded.issue, undefined);
+    assert.deepEqual(loaded.state, state);
+    // 名前は同じでも、ID と完了の状態はそれぞれのまま
+    assert.deepEqual(loaded.state.targets.map((t) => [t.id, t.name, t.done]), [['t1', 'ウーノ：最終', false], ['t3', 'ウーノ：最終', true]]);
+  });
+
   test('形の違うデータは元の文字列を控えに残して空の状態で始め、空の状態をすぐには保存しない', () => {
     const raw = JSON.stringify({ ...sample(), materials: [...sample().materials, 'こわれた'] });
     localStorage.setItem(KEY, raw);

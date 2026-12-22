@@ -412,8 +412,9 @@ function renderMaterials(): void {
       filterButton('all', 'すべて', materials.length),
     ]),
     // 「不足だけ」で不足している素材がないときは、空の表ではなく文で伝える
+    // 「不足・目安」の見出しは、スマホの幅では「不足・」と「目安」の2行に分けて、列の幅を狭くする（<wbr> の所でだけ折り返す）
     shown.length > 0
-      ? table(['素材', '所持', '必要', '不足', '目安'], shown.map((m) => materialTotalRow(m, totals.get(m.id) || 0)), 'mat-table')
+      ? table(['素材', '所持', '必要', el('span', {}, ['不足・', el('wbr'), '目安'])], shown.map((m) => materialTotalRow(m, totals.get(m.id) || 0)), 'mat-table')
       : el('p', { class: 'empty', text: '不足している素材はありません。' }),
     // 1周平均と削除は「不足だけ」を選んでいても全部の素材を出す（そろった素材や使っていない素材も変えられるように）
     details('mat-settings', { class: 'mat-settings' }, [
@@ -433,8 +434,8 @@ function filterButton(filter: MaterialFilter, label: string, count: number): HTM
 }
 
 // 表を作る。見出しは、1列目（素材名）のほかは数の列として右に寄せる
-function table(headers: string[], rows: HTMLTableRowElement[], className: string): HTMLDivElement {
-  const ths = headers.map((h, i) => el('th', { class: i === 0 ? '' : 'num', text: h }));
+function table(headers: Child[], rows: HTMLTableRowElement[], className: string): HTMLDivElement {
+  const ths = headers.map((h, i) => el('th', { class: i === 0 ? '' : 'num' }, h));
   return el('div', { class: 'table-wrap' }, el('table', { class: className }, [
     el('thead', {}, el('tr', {}, ths)),
     el('tbody', {}, rows),
@@ -450,10 +451,10 @@ function statusClass(need: number, short: number): string {
   return '';
 }
 
-// 不足分を集める周回数の目安
-function runsText(m: Material, short: number): string {
+// 不足分を集める周回数の目安。不足していて、1周平均が入っている素材だけに出す（ほかは null）
+function runsText(m: Material, short: number): string | null {
   if (short > 0 && m.perRun > 0) return `約${formatNum(Math.ceil(short / m.perRun))}周`;
-  return '—';
+  return null;
 }
 
 // 表の素材名の欄。足りている素材は色だけでなく名前の前の「✓」でも分かるようにする
@@ -470,8 +471,13 @@ function nameCell(m: Material, ok: boolean, after: Child = null): HTMLTableCellE
 }
 
 // 不足数の欄。どの目標にも使っていない素材は「—」にする（0 と書くと、足りているように読めるため）
-function shortCell(need: number, short: number): HTMLTableCellElement {
-  return el('td', { class: 'num short-cell', text: need > 0 ? formatNum(short) : '—' });
+// 全素材の合計の表では、周回数の目安（runs）があれば、不足数の下に小さく出す。目安がなければ何も足さない
+// 目安の前には、読み上げソフトにだけ「目安」と読ませる文字を置き、不足数と同じ欄の目安だと分かるようにする
+function shortCell(need: number, short: number, runs: string | null = null): HTMLTableCellElement {
+  return el('td', { class: 'num short-cell' }, [
+    need > 0 ? formatNum(short) : '—',
+    runs ? el('span', { class: 'estimate' }, [el('span', { class: 'visually-hidden', text: '目安' }), runs]) : null,
+  ]);
 }
 
 // 所持数の入力欄と −・+ ボタン
@@ -511,7 +517,7 @@ function perRunInput(m: Material): HTMLInputElement {
   return input;
 }
 
-// 全素材の合計の表の素材1行分（素材・所持・必要・不足・目安）
+// 全素材の合計の表の素材1行分（素材・所持・必要・不足・目安）。不足数と周回数の目安は同じ欄に出す
 function materialTotalRow(m: Material, need: number): HTMLTableRowElement {
   const short = shortOf(need, m.owned);
   const status = statusClass(need, short);
@@ -519,8 +525,7 @@ function materialTotalRow(m: Material, need: number): HTMLTableRowElement {
     nameCell(m, status === 'ok'),
     el('td', { class: 'num' }, ownedStepper(m)),
     el('td', { class: 'num', text: formatNum(need) }),
-    shortCell(need, short),
-    el('td', { class: 'num', text: runsText(m, short) }),
+    shortCell(need, short, runsText(m, short)),
   ]);
 }
 
@@ -665,6 +670,7 @@ function renderDoneTargets(done: Target[], active: Target[]): void {
 function categoryOf(t: Target): Category {
   if (t.category) return t.category;
   // 「（コピー）」と「 ×2」のような個数を外して、プリセットの目標名に戻す
+  // （2026-12-22 までは、複製した目標の名前の後ろに「（コピー）」を付けていた。その古い目標のために外す）
   const base = t.name.replace(/(（コピー）)+$/, '').replace(/ ×\d+$/, '');
   return PRESET_LABEL_CATEGORIES.get(base) || 'その他';
 }
@@ -802,8 +808,9 @@ function undoTarget(t: Target): void {
 function duplicateTarget(t: Target): void {
   app.state.targets.push({
     id: uid(),
-    // 保存データの上限で切る（コピーを重ねて長くなっても、次に開いたときに読み込めるように）
-    name: `${t.name}（コピー）`.slice(0, MAX_NAME_LENGTH),
+    // 名前は元の目標とまったく同じにする。同じ名前の目標があっても、ID が違うので別の目標として扱う
+    // （保存・読み込み・同期・完了・削除は、どれも名前ではなく ID か目標そのもので見分ける）
+    name: t.name,
     category: categoryOf(t),
     done: false,
     // 素材の行も写す（同じものを指すと、片方を変えたときにもう片方も変わってしまうため）
