@@ -420,6 +420,15 @@ describe('競合を見つける（版の条件）', () => {
     assert.equal((await body(res)).updatedAt, '2099-01-01T00:00:00.001Z');
   });
 
+  // 公開中のサーバーでは、GET の返事を Cloudflare が圧縮して ETag に W/ を付ける。手元では付かないので、テストで付けて送る
+  test('If-Match の版に W/ が付いていても、今の版なら上書きでき、古い版なら 412', async () => {
+    const code = newCode();
+    await save(code, '{"n":1}');
+    const etag = (await sync(code)).headers.get('ETag') ?? '';
+    assert.equal((await put(code, '{"n":2}', { 'If-Match': `W/${etag}` })).status, 200);
+    assert.equal((await put(code, '{"n":3}', { 'If-Match': `W/${etag}` })).status, 412);
+  });
+
   test('形の違う条件は 400（" で囲んでいない・* 以外の If-None-Match・両方を付ける）', async () => {
     const code = newCode();
     await save(code, '{}');

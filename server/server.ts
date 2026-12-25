@@ -180,7 +180,10 @@ app.put(
     // If-Match: 端末が知っている版のときだけ上書きする
     if (ifMatch !== undefined) {
       // " で囲んだ版 1 つだけを受け付ける（* や、いくつも並べる書き方は、この画面では使わないので受け付けない）
-      const base = /^"(.*)"$/.exec(ifMatch.trim())?.[1];
+      // 頭の W/ は、あってもなくても同じ版として読む。Cloudflare は返事を圧縮すると、ETag を W/"…"（弱い ETag）に書き換えるため
+      // 弱い ETag は「中身は同じだが、バイトの並びまで同じとは限らない」という印
+      // HTTP の決まりでは If-Match に弱い ETag は合わないが、ここの版は保存した日時で、圧縮しても変わらないので比べてよい
+      const base = /^(?:W\/)?"(.*)"$/.exec(ifMatch.trim())?.[1];
       if (base === undefined) return c.json({ error: 'invalid If-Match' }, 400);
       if (!TIME_PATTERN.test(base)) return preconditionFailed(c);
       const updatedAt = nextUpdatedAt(base);
